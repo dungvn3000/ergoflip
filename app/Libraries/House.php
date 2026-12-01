@@ -81,6 +81,12 @@ final class House
         return is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: null) : null;
     }
 
+    /** True when a withdraw failed only because another tx already spends the box (someone else withdrew first). */
+    public static function alreadySpending(RuntimeException $e): bool
+    {
+        return str_contains($e->getMessage(), 'being spent by a pending tx');
+    }
+
     /** All saved round files. */
     public static function rounds(): array
     {
@@ -97,10 +103,21 @@ final class House
         $dir = WRITEPATH . 'rounds';
         if (! is_dir($dir) && ! mkdir($dir, 0700, true) && ! is_dir($dir)) throw new RuntimeException('cannot create writable/rounds');
         $file = "$dir/{$r['answerHash']}.json";
-        $r = array_merge(self::loadRound($r['answerHash']) ?? [], $r);
-        if (file_put_contents($file, json_encode($r + ['savedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX) === false) {
-            throw new RuntimeException('cannot save the round'); // no offer goes out unless its secret is on disk
+        // read-merge-write under a lock: the player's reveal and the settle cron both write round files
+        $lock = fopen("$file.lock", 'c') ?: throw new RuntimeException('cannot open the round lock');
+        flock($lock, LOCK_EX);
+        try {
+            $saved = self::loadRound($r['answerHash']) ?? [];
+            // withdraw tx ids only accumulate: an empty or stale list never erases one
+            if (isset($r['houseTxs'], $saved['houseTxs'])) $r['houseTxs'] = array_values(array_unique([...$saved['houseTxs'], ...$r['houseTxs']]));
+            $r = array_merge($saved, $r);
+            if (file_put_contents($file, json_encode($r + ['savedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) {
+                throw new RuntimeException('cannot save the round'); // no offer goes out unless its secret is on disk
+            }
+            chmod($file, 0600);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
         }
-        chmod($file, 0600);
     }
 }

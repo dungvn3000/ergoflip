@@ -102,15 +102,15 @@ Open http://localhost:8080, connect Nautilus and play.
 
 ## House wins: settle cron
 
-The browser reveals a game only while the player's page is open, and a player who lost has no reason to come back.
-`php spark ergoflip:settle` goes through the saved rounds and, for every game box that is in a block and not settled
-yet, takes it when the house won (or records the player win, which then waits for the player's claim). It also retries
-house withdraws that failed, re-sends a withdraw that dropped out of the mempool (node restart, eviction) and marks a
-round `settledAt` once its withdraw is in a block. Running it twice never sends a second withdraw, and a player who comes back later sees the
-result the cron recorded.
+`php spark ergoflip:settle` is the **only** place the house withdraws: the page's reveal records a house win but never
+withdraws, so there is never a second withdrawer racing it. For every saved round whose game box is in a block, the cron
+takes it when the house won (or records the player win, which then waits for the player's claim). It also retries
+withdraws that failed, re-sends a withdraw that dropped out of the mempool (node restart, eviction), and marks a round
+`settledAt` once its withdraw is in a block. Only one run at a time: an overlapping run exits. Without this cron the
+house never collects its wins.
 
 ```cron
-# every 5 minutes: take the house wins of games nobody revealed
+# every 5 minutes: take the house wins (the only place the house withdraws)
 */5 * * * * cd /path/to/ergoflip && php spark ergoflip:settle >> writable/logs/settle.log 2>&1
 ```
 
@@ -161,7 +161,7 @@ node tests/e2e-fake-node.mjs
 | `app/Controllers/Game.php` | API (`state`, `start`, `reveal`), game contract, round storage, robots/sitemap |
 | `app/Libraries/House.php` | House wallet and settings from `.env` (shared by the controller and commands) |
 | `app/Commands/SplitHouse.php` | `php spark ergoflip:split`: split the house wallet into equal boxes |
-| `app/Commands/Settle.php` | `php spark ergoflip:settle`: take the house wins of games nobody revealed |
+| `app/Commands/Settle.php` | `php spark ergoflip:settle`: takes every house win (the only withdrawer) |
 | `app/Filters/Throttle.php` | Per-IP rate limit on the API (`throttle:start`, `throttle:api`) |
 | `app/Views/game.php` | Game page (Alpine app: Nautilus, offers, reveal polling, claim) |
 | `app/Views/how.php` | How it works page |

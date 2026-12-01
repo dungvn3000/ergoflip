@@ -8,20 +8,27 @@ use CodeIgniter\CLI\CLI;
 use RuntimeException;
 
 /**
- * Settles played games nobody revealed: the browser reveals only while the player's page is open, and a player who
- * lost has no reason to come back. For every saved round whose game box (an output of one of its offer txs) is in a
- * block: house won -> the house takes the box; player won -> recorded, the box waits for the player's claim.
- * Also retries house withdraws that failed. Meant for cron, every few minutes.
+ * The only place the house withdraws: the page's reveal records a house win but never withdraws, so two withdrawers
+ * can never race on a box. For every saved round whose game box (an output of one of its offer txs) is in a block:
+ * house won -> the house takes the box; player won -> recorded, the box waits for the player's claim. Also retries
+ * failed withdraws and re-sends dropped ones. One run at a time. Meant for cron, every few minutes.
  */
 class Settle extends BaseCommand
 {
     protected $group       = 'ErgoFlip';
     protected $name        = 'ergoflip:settle';
-    protected $description = 'Take the house wins of games nobody revealed (for cron).';
+    protected $description = 'Take every house win: the only place the house withdraws (for cron).';
     protected $usage       = 'ergoflip:settle';
 
     public function run(array $params)
     {
+        // the only withdrawer: one run at a time, an overlapping run (cron firing while the last one is slow) just exits
+        if (! is_dir(WRITEPATH . 'rounds')) mkdir(WRITEPATH . 'rounds', 0700, true);
+        $lock = fopen(WRITEPATH . 'rounds/.settle.lock', 'c');
+        if (! $lock || ! flock($lock, LOCK_EX | LOCK_NB)) {
+            CLI::write('Another ergoflip:settle run is in progress.');
+            return EXIT_SUCCESS;
+        }
         try {
             $this->settle();
         } catch (RuntimeException $e) {
@@ -53,7 +60,7 @@ class Settle extends BaseCommand
             if ($box === null) continue; // not played (open or abandoned offer), or already spent
             if ($house->status($box['transactionId'])['status'] !== 'confirmed') continue; // wait for a block
 
-            // re-read: a player's reveal may have settled it since this run started
+            // re-read: the player's reveal may have recorded the outcome since this run started (it never withdraws)
             $now = House::loadRound($r['answerHash']);
             if (($now['outcome'] ?? null) === 'player' || ! empty($now['houseTxs'])) continue;
 
@@ -71,6 +78,7 @@ class Settle extends BaseCommand
                 CLI::write("{$r['answerHash']}: house won, took box {$box['boxId']} in tx $tx");
                 $settled++;
             } catch (RuntimeException $e) {
+                if (House::alreadySpending($e)) continue; // a withdraw of ours is pending already: nothing failed
                 House::saveRound($base + ['outcome' => 'house', 'houseTxs' => []]); // retried on the next run
                 CLI::error("{$r['answerHash']}: withdraw failed, will retry: {$e->getMessage()}");
             }
@@ -114,6 +122,7 @@ class Settle extends BaseCommand
                 CLI::write("{$r['answerHash']}: withdraw {$last} dropped from the mempool, re-sent as $tx");
                 $resent++;
             } catch (RuntimeException $e) {
+                if (House::alreadySpending($e)) continue;
                 CLI::error("{$r['answerHash']}: re-sending the dropped withdraw failed, will retry: {$e->getMessage()}");
             }
         }

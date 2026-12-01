@@ -185,7 +185,9 @@ for (let i = 0; i < 4; i++) {
     expected += 2 * BET - fee;
     wins++;
   } else {
-    assert.equal(res.houseTxs.length, 1, "house took the box");
+    assert.equal(res.houseTxs.length, 0, "reveal never withdraws");
+    await spark("ergoflip:settle"); // the one withdrawer
+    assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8")).houseTxs.length, 1, "the cron took the box");
   }
   node.mine();
 }
@@ -262,6 +264,9 @@ assert.equal((await reveal()).status, 200);
 console.log("ergoflip:split ok");
 
 // ---- php spark ergoflip:settle: the player submits and closes the page; cron settles, the page later shows the result
+await spark("ergoflip:settle"); // house wins revealed earlier wait for the cron (reveal never withdraws): take them first
+node.mine();
+await spark("ergoflip:settle"); // and mark them settled
 node.mine();
 const seen = { house: 0, player: 0 };
 for (let i = 0; i < 3; i++) {
@@ -315,6 +320,7 @@ assert.equal(node.mempool.length, 1, "the withdraw is pending");
 node.mempool.splice(0); // the node restarts: its mempool is gone
 let sp2 = await spark("ergoflip:settle");
 assert.match(sp2.out, /dropped from the mempool, re-sent as [0-9a-f]{64}/, sp2.out);
+const resentId = sp2.out.match(/re-sent as ([0-9a-f]{64})/)[1];
 assert.equal(node.mempool.length, 1, "one new withdraw");
 assert.ok(node.mempool[0].inputs.some((x) => x.boxId === dropped.gameBox), "it spends the game box");
 await spark("ergoflip:settle");
@@ -322,11 +328,37 @@ assert.equal(node.mempool.length, 1, "pending: not re-sent again");
 node.mine();
 await spark("ergoflip:settle");
 const after = JSON.parse(readFileSync(`${app}/writable/rounds/${dropped.answerHash}.json`, "utf8"));
-assert.equal(after.houseTxs.length, 2, "both withdraws recorded");
+// the re-sent tx may even be byte-identical to the dropped one (same inputs, outputs and height): ids are deduplicated
+assert.ok(after.houseTxs.includes(resentId) && after.houseTxs.includes(dropped.houseTxs[0]), "both withdraw ids recorded");
+assert.equal(new Set(after.houseTxs).size, after.houseTxs.length, "no duplicate ids");
 assert.ok(after.settledAt, "settled once the withdraw is in a block");
 assert.equal((await unspent(ErgoAddress.fromErgoTree(st.contract.ergoTree).encode())).some((b) => b.boxId === dropped.gameBox), false, "the game box is spent");
 await reveal(); // clear the session's slot for the next checks
 console.log("dropped withdraw re-sent ok");
+
+// ---- the player's reveal and the settle cron at the same moment on one house win: only the cron withdraws, once,
+// and the reveal's save does not erase it
+node.mine();
+let raced = null;
+for (let i = 0; i < 10 && !raced; i++) {
+  const g = await start("0.02");
+  await play(g, "HEAD");
+  node.mine();
+  const [rv, cron] = await Promise.all([reveal(), spark("ergoflip:settle")]);
+  const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${g.answerHash}.json`, "utf8"));
+  if (saved.outcome === "house") raced = { rv, cron, saved };
+  else { await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: rv.claims[0], to: ergo.address, side: rv.coin, secret: rv.secret }))); node.mine(); }
+}
+assert.ok(raced, "the house won one of ten games");
+assert.equal(raced.rv.status, 200, JSON.stringify(raced.rv));
+assert.equal(node.mempool.length, 1, "exactly one withdraw sent");
+assert.equal(raced.saved.houseTxs.length, 1, "recorded once, not erased by the reveal's save");
+assert.ok(raced.rv.houseTxs.every((t) => raced.saved.houseTxs.includes(t)), "the page shows no withdraw or the cron's one");
+assert.doesNotMatch(raced.cron.out, /withdraw failed/, "the second one did not record a failure");
+node.mine();
+await spark("ergoflip:settle");
+assert.ok(JSON.parse(readFileSync(`${app}/writable/rounds/${raced.saved.answerHash}.json`, "utf8")).settledAt, "settled");
+console.log("reveal and cron race ok");
 
 // ---- results without the session: by commitment (expired session, lost response, other device), claims by address
 async function freshClient(baseUrl = base) {
@@ -371,7 +403,8 @@ if (rr.won) {
   const again = await other("/api/reveal", { answerHash: lost.answerHash });
   assert.deepEqual([again.won, again.claimed, again.claims.length], [true, true, 0], "claimed game: result, nothing left to claim");
 } else {
-  assert.equal(rr.houseTxs.length, 1, "house took it");
+  await spark("ergoflip:settle");
+  assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${lost.answerHash}.json`, "utf8")).houseTxs.length, 1, "the cron took it");
   assert.equal((await listed()).length, 0, "house wins are never listed");
 }
 assert.equal((await reveal()).status, 200, "the original session gets the same result afterwards");

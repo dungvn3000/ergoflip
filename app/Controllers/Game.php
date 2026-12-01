@@ -154,8 +154,8 @@ class Game extends BaseController
     }
 
     /**
-     * Result of a game once its game box is in a block: house wins -> the house takes it here; player wins -> secret +
-     * box go back so Nautilus signs the claim. Waiting for a block means the player can no longer swap in the other
+     * Result of a game once its game box is in a block: house wins -> recorded, `php spark ergoflip:settle` takes the
+     * box; player wins -> secret + box go back so Nautilus signs the claim. Waiting for a block means the player can no longer swap in the other
      * version. With {answerHash} it works without the session (expired session, lost response, another device):
      * revealing then is harmless, since only the player's key (R7) can spend a box the player won.
      */
@@ -201,20 +201,10 @@ class Game extends BaseController
             $r += $this->loadRound($r['answerHash']); // secret + side, from the round file only
             $choice = self::collBytes($box['additionalRegisters']['R4'] ?? '');
             $won = $choice === $r['side'];
-            $houseTxs = [];
-            if (! $won) {
-                // the settle cron may have just taken it: never send a second withdraw for the same box
-                $houseTxs = $this->houseSettled($r['answerHash'])['houseTxs'] ?? [];
-                if (! $houseTxs) {
-                    try {
-                        $houseTxs[] = House::withdraw($r, $box);
-                    } catch (RuntimeException $e) {
-                        log_message('error', 'ergoflip house withdraw {box}: {msg}', ['box' => $box['boxId'], 'msg' => $e->getMessage()]);
-                    }
-                }
-            }
-            $r += ['choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId'], 'houseTxs' => $houseTxs];
+            // a house win is only recorded here: the settle cron is the one place that withdraws (no two withdrawers)
+            $r += ['choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId'], 'houseTxs' => []];
             $this->saveRound($r + ['outcome' => $won ? 'player' : 'house']);
+            $r['houseTxs'] = House::loadRound($r['answerHash'])['houseTxs'] ?? []; // the cron's withdraw, if it already ran
             $this->forgetInSession($r['answerHash']); // the other offers of the session spent the same house boxes: dead now
             return $this->result($r, $won, $won ? [$box] : []);
         });
