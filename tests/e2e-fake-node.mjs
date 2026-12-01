@@ -473,6 +473,52 @@ assert.equal((await reveal()).status, 200, "the original session gets the same r
 assert.equal((await other(`/api/claims?address=nope`)).status, 400);
 console.log(`results without the session ok (${rr.won ? "player won, claimed via the address list" : "house won"})`);
 
+// ---- rounds settled behind the server's back are recorded from the chain, never guessed
+{
+  const readRound = (h) => JSON.parse(readFileSync(`${roundsDir}/${h}.json`, "utf8"));
+  const hex = (x) => Buffer.from(x).toString("hex");
+  const seen = { house: false, player: false };
+  for (let i = 0; i < 20 && !(seen.house && seen.player); i++) {
+    const c = await freshClient(); // no session game in the way, and no reveal ever runs for these
+    const g = await c("/api/start", { bet: "0.02", address: ergo.address });
+    const choice = i % 2 ? "HEAD" : "TAIL";
+    await play(g, choice);
+    node.mine();
+    const r = readRound(g.answerHash);
+    const box = (await unspent(gameAddress)).find((b) => b.boxId === r.gameBoxIds[choice]);
+    if (choice !== r.side && !seen.house) {
+      // the cron was killed between its withdraw and its save: the withdraw is on chain, the round knows nothing
+      const w = await houseCli("send", "--box", box.boxId, "--to", house.address, "--amount", String(Number(box.value) - fee), "--reg", `R4=bytes:${hex(r.side)}`, "--reg", `R5=bytes:${hex(r.secret)}`);
+      assert.ok(w.txId, JSON.stringify(w));
+      node.mine();
+      await spark("ergoflip:settle");
+      const after = readRound(g.answerHash);
+      assert.equal(after.outcome, "house", "a house win, not guessed as a player claim");
+      assert.ok(after.houseTxs.includes(w.txId) && after.settledAt, "the withdraw found on chain is recorded");
+      assert.deepEqual([after.choice, after.gameTx], [choice, r.txIds[choice]]);
+      seen.house = true;
+    } else if (choice === r.side && !seen.player) {
+      // the player claims through the claims list before any reveal
+      assert.ok((await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: box, to: ergo.address, side: r.side, secret: r.secret })))).ok);
+      node.mine();
+      await spark("ergoflip:settle");
+      const after = readRound(g.answerHash);
+      assert.equal(after.outcome, "player");
+      assert.ok(after.claimTx && after.choice === choice && after.gameTx === r.txIds[choice], "claim tx, pick and game tx recorded");
+      const rv = await c("/api/reveal", { answerHash: g.answerHash });
+      assert.equal(rv.status, 200, `reveal of a retired round must not fail: ${JSON.stringify(rv)}`);
+      assert.deepEqual([rv.won, rv.claimed], [true, true]);
+      seen.player = true;
+    } else {
+      await c("/api/reveal", {}); await spark("ergoflip:settle"); // a case already covered: settle it the usual way
+      if (choice === r.side) await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: box, to: ergo.address, side: r.side, secret: r.secret })));
+    }
+    node.mine();
+  }
+  assert.ok(seen.house && seen.player, `both cases met: ${JSON.stringify(seen)}`);
+  console.log("rounds settled behind the server's back recorded from the chain ok");
+}
+
 // ---- round files are replaced atomically (temp file + rename): none half written, no temp file left behind
 assert.deepEqual(readdirSync(roundsDir).filter((f) => f.includes(".tmp.")), [], "no temp files left");
 for (const f of readdirSync(roundsDir).filter((f) => f.endsWith(".json") && !f.startsWith("."))) {

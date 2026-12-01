@@ -92,16 +92,36 @@ class Settle extends BaseCommand
     }
 
     /**
-     * A round with no outcome and no game box: once its house box was spent in a block, it is over. Spent by one of its
-     * own offer txs -> played, and its box is gone without a recorded outcome: the player claimed it (through the claims
-     * list) -> 'player'. Spent by anything else -> the offer can never confirm -> 'expired'. Keeps the cron's to-do list
-     * from growing with every abandoned offer.
+     * A round with no outcome and no unspent game box, once its house box was spent in a block:
+     *   by anything else than its offer txs -> the offer can never confirm -> 'expired';
+     *   by one of its offer txs -> it was played: the game box (looked up on chain, spent or not) tells who won (R4 vs
+     *   side) and who spent it. House win -> 'house' with that spend as houseTxs, settledAt once it is in a block (a
+     *   cron killed between its withdraw and its save ends up here); player win -> 'player' with the claim tx.
+     *   A spend still only in the mempool is decided on a later run, never guessed.
+     * Keeps the cron's to-do list from growing with abandoned offers.
      */
     private function retire(array $r): void
     {
         $spender = House::node('/blockchain/box/byId/' . ($r['houseInputIds'][0] ?? ''))['spentTransactionId'] ?? null;
         if ($spender === null) return; // house box unspent (offer still valid) or spent only in the mempool: decide later
-        House::saveRound(['answerHash' => $r['answerHash'], 'outcome' => in_array($spender, (array) $r['txIds'], true) ? 'player' : 'expired']);
+        if (! in_array($spender, (array) $r['txIds'], true)) {
+            House::saveRound(['answerHash' => $r['answerHash'], 'outcome' => 'expired']);
+            return;
+        }
+        foreach ((array) ($r['gameBoxIds'] ?? []) as $id) {
+            $box = House::node('/blockchain/box/byId/' . $id);
+            if ($box === null) continue; // the version that was not played
+            $spentBy = $box['spentTransactionId'] ?? null;
+            if ($spentBy === null) return; // the game box's spend is still pending: decide on a later run
+            $reg = $box['additionalRegisters']['R4'] ?? '';
+            $choice = House::collBytes(is_array($reg) ? ($reg['serializedValue'] ?? '') : $reg);
+            $base = ['answerHash' => $r['answerHash'], 'choice' => $choice, 'gameTx' => $spender, 'gameBox' => $id];
+            House::saveRound($choice === $r['side']
+                ? $base + ['outcome' => 'player', 'claimTx' => $spentBy]
+                : $base + ['outcome' => 'house', 'houseTxs' => [$spentBy], 'settledAt' => date('c'), 'settledBy' => 'cron']);
+            return;
+        }
+        if (! isset($r['gameBoxIds'])) House::saveRound(['answerHash' => $r['answerHash'], 'outcome' => 'player']); // legacy round: no box ids
     }
 
     /**

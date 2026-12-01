@@ -331,12 +331,12 @@ class Game extends BaseController
     {
         return [
             'coin'       => $r['side'],
-            'choice'     => $r['choice'],
+            'choice'     => $r['choice'] ?? null, // older or retired rounds may lack it: never a 500
             'won'        => $won,
             'bet'        => $r['price'],
             'secret'     => $r['secret'],
             'answerHash' => $r['answerHash'],
-            'gameTx'     => $r['gameTx'],
+            'gameTx'     => $r['gameTx'] ?? null,
             'houseTxs'   => $r['houseTxs'] ?? [],
             'claims'     => $claims,
         ];
