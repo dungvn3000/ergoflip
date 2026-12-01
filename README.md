@@ -127,6 +127,7 @@ players' offers collide (only the first one submitted goes through). Split the h
 above `GAME_MAX_BET`, so several games can run at once:
 
 ```bash
+php spark ergoflip:house                             # house address (to fund it), balance, boxes ready for a max bet
 php spark ergoflip:split --dry-run                   # show what it would do
 php spark ergoflip:split                             # boxes of GAME_MAX_BET + 0.05 ERG, at most 20
 php spark ergoflip:split --size 1.05 --max-boxes 30
@@ -167,6 +168,7 @@ node tests/e2e-fake-node.mjs
 | `app/Controllers/Game.php` | API (`state`, `start`, `reveal`), game contract, round storage, robots/sitemap |
 | `app/Libraries/House.php` | House wallet and settings from `.env` (shared by the controller and commands) |
 | `app/Commands/SplitHouse.php` | `php spark ergoflip:split`: split the house wallet into equal boxes |
+| `app/Commands/HouseInfo.php` | `php spark ergoflip:house`: house address, balance and boxes |
 | `app/Commands/Settle.php` | `php spark ergoflip:settle`: takes every house win (the only withdrawer) |
 | `app/Filters/Throttle.php` | Per-IP rate limit on the API (`throttle:start`, `throttle:api`) |
 | `app/Views/game.php` | Game page (Alpine app: Nautilus, offers, reveal polling, claim) |
