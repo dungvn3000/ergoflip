@@ -54,8 +54,10 @@ class Settle extends BaseCommand
         }
 
         $house = House::wallet();
-        $settled = $waiting = 0;
+        $unspent = House::unspentHouseBoxes(); // once per run: open offers are skipped without a node call
+        $settled = $waiting = $open = 0;
         foreach ($todo as $r) {
+            if (House::notPlayed($r, $unspent)) { $open++; continue; }
             $box = House::gameBoxOf($r); // by the ids its offer txs create: never a crafted box
             if ($box === null) {
                 if (! isset($r['outcome'])) $this->retire($r);
@@ -86,7 +88,7 @@ class Settle extends BaseCommand
                 CLI::error("{$r['answerHash']}: withdraw failed, will retry: {$e->getMessage()}");
             }
         }
-        CLI::write("Settled $settled house wins, $waiting player wins waiting for their claim" . ($resent ? ", re-sent $resent dropped withdraws." : '.'));
+        CLI::write("Settled $settled house wins, $waiting player wins waiting for their claim" . ($resent ? ", re-sent $resent dropped withdraws" : '') . " ($open open offers skipped).");
     }
 
     /**

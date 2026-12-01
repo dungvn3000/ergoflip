@@ -83,6 +83,23 @@ final class House
         return empty($box['assets']) && ($v === self::maxBet() || $v - self::maxBet() >= self::MIN_BOX);
     }
 
+    /**
+     * True when a round can't have been played: every house box of its offer is still unspent (the game tx would spend
+     * them). $unspent = boxId => true of the house's unspent boxes (mempool-aware), listed once by the caller. Lets
+     * the cron and the claims list skip abandoned offers without a single node call, however many there are.
+     */
+    public static function notPlayed(array $round, array $unspent): bool
+    {
+        $ids = (array) ($round['houseInputIds'] ?? []);
+        return ! isset($round['outcome']) && $ids && ! array_diff_key(array_flip($ids), $unspent);
+    }
+
+    /** boxId => true for the house's unspent boxes, as the mempool sees them. */
+    public static function unspentHouseBoxes(): array
+    {
+        return array_fill_keys(array_column(self::wallet()->boxes(self::address()), 'boxId'), true);
+    }
+
     /** The box if it exists and nothing spends it, not even a pending tx (confirmed, or created in the mempool). */
     public static function unspentBox(string $boxId): ?array
     {

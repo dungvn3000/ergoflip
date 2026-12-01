@@ -197,6 +197,8 @@ for (let i = 0; i < 4; i++) {
   assert.equal((await start()).answerHash, round.answerHash, "open offer is reused");
   const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8"));
   assert.deepEqual(saved.gameBoxIds, { HEAD: HEAD.signed.outputs[0].boxId, TAIL: TAIL.signed.outputs[0].boxId }, "game box ids known before play");
+  assert.equal(saved.offers, undefined, "the round file keeps ids, not the full offer txs");
+  assert.ok(statSync(`${app}/writable/rounds/${round.answerHash}.json`).size < 4000, "round file stays small");
   // the session (dumped by CI's debug toolbar in development) must never hold the result
   const sess = readFileSync(`${app}/writable/session/ci_session${jar.get("ci_session")}`, "utf8");
   assert.ok(!sess.includes(saved.secret) && !/"?side"?/.test(sess), "secret/side must not be in the session");
@@ -320,6 +322,9 @@ await spark("ergoflip:settle"); // house wins revealed earlier wait for the cron
 node.mine();
 await spark("ergoflip:settle"); // and mark them settled
 node.mine();
+// open offers (house box still unspent) are skipped without a node call, however many there are
+for (const bet of ["0.01", "0.02", "0.03"]) await start(bet);
+assert.match((await spark("ergoflip:settle")).out, /\(([3-9]|\d{2,}) open offers skipped\)/, "unplayed offers skipped");
 for (const o of [o1, o2]) { // offers of a bet change that can never confirm now: retired, the cron stops checking them
   assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${o.answerHash}.json`, "utf8")).outcome, "expired", "dead offer marked expired");
 }

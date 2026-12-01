@@ -214,7 +214,9 @@ class Game extends BaseController
                 'gameBoxIds'    => array_map(fn ($o) => $o['gameBoxId'], $offer['offers']),
                 'offers'        => $offer['offersRaw'],
             ];
-            $this->saveRound($r); // before the offer leaves the server: the secret must outlive the session
+            // before the offer leaves the server: the secret must outlive the session. The full offer txs stay out of
+            // the file (~20 KB -> ~1 KB): only the session/page need them; settling uses the ids below
+            $this->saveRound(array_diff_key($r, ['offers' => true]));
             // the session never holds the secret or the side: session dumps (debug toolbar, session files) must not leak the result
             session()->set('round', array_diff_key($r, array_flip(['secret', 'side'])));
             return $this->publicRound($r);
@@ -301,8 +303,10 @@ class Game extends BaseController
                 && isset($r['txIds'], $r['secret'], $r['side']) && in_array($r['outcome'] ?? 'player', ['player'], true));
             if (! $mine) return ['claims' => []];
 
+            $unspent = null; // listed once, only if some round has no outcome yet
             $claims = [];
             foreach ($mine as $r) {
+                if (! isset($r['outcome']) && House::notPlayed($r, $unspent ??= House::unspentHouseBoxes())) continue;
                 $box = House::gameBoxOf($r);
                 // in a block FIRST, for every box, won or lost: comparing R4 with the side before that (and doing more
                 // work only for wins) let a player time this endpoint to learn the result while the game tx was still
