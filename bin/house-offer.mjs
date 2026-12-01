@@ -1,0 +1,78 @@
+// House side of a one-box coin flip: builds the game tx twice (player picks HEAD or TAIL) and signs ONLY the house inputs.
+// Both versions spend the same boxes, so at most one can ever confirm. The player completes one with Nautilus'
+// sign_tx_inputs and submits it: the house has signed before knowing the pick, so it cannot back out of a losing game.
+//
+// stdin:  {height, network, houseBoxes, playerBoxes, gameAddress, price, fee, answerHash, playerAddress}
+// env:    ERGO_MNEMONIC (house), ERGO_PASSPHRASE, ERGO_PHP_DIR (Fleet SDK comes from ergo_php's node_modules)
+// stdout: {houseInputIds, offers: {HEAD: {txId, unsigned, signed, playerIndexes}, TAIL: {...}}} or {error}
+// shortcut: lives here because the ergo_php CLI has no multi-party signing; move it into the CLI when it gets one.
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+
+const req = createRequire(resolve(process.env.ERGO_PHP_DIR ?? `${import.meta.dirname}/../../ergo_php`, "package.json"));
+const { ErgoHDKey, Prover } = await import(req.resolve("@fleet-sdk/wallet"));
+const { TransactionBuilder, OutputBuilder, ErgoAddress, Network, SAFE_MIN_BOX_VALUE } = await import(req.resolve("@fleet-sdk/core"));
+const { SColl, SByte, SSigmaProp, SGroupElement } = await import(req.resolve("@fleet-sdk/serializer"));
+
+const json = (o) => JSON.stringify(o, (_, v) => (typeof v === "bigint" ? String(v) : v));
+const hexOf = (s) => Buffer.from(s, "utf8").toString("hex");
+const box = (b) => ({ ...b, value: String(b.value), assets: (b.assets ?? []).map((t) => ({ tokenId: t.tokenId, amount: String(t.amount) })), additionalRegisters: Array.isArray(b.additionalRegisters) ? {} : b.additionalRegisters ?? {} });
+
+try {
+  const p = JSON.parse(await new Response(process.stdin).text());
+  const key = ErgoHDKey.fromMnemonicSync(process.env.ERGO_MNEMONIC.trim(), { passphrase: process.env.ERGO_PASSPHRASE ?? "" }).deriveChild(0); // = CLI --index 0
+  const network = p.network === "testnet" ? Network.Testnet : Network.Mainnet;
+  const houseAddress = key.address.encode(network);
+  const houseTree = key.address.ergoTree;
+  const price = BigInt(p.price), fee = BigInt(p.fee);
+
+  // house stake: biggest token-free boxes until they cover the bet with a change that is zero or a valid box
+  // (token-free so no house token can end up in the player's change)
+  const picked = [];
+  let sum = 0n;
+  for (const b of p.houseBoxes.filter((b) => !b.assets?.length).sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1))) {
+    if (sum >= price && (sum === price || sum - price >= SAFE_MIN_BOX_VALUE)) break;
+    picked.push(box(b));
+    sum += BigInt(b.value);
+  }
+  if (sum < price || (sum !== price && sum - price < SAFE_MIN_BOX_VALUE)) throw new Error("the house cannot cover this bet right now");
+
+  const playerPk = ErgoAddress.fromBase58(p.playerAddress).getPublicKeys()[0];
+  if (!playerPk) throw new Error("player address must be a regular wallet address (P2PK)");
+  const regs = (choice) => ({
+    R4: SColl(SByte, hexOf(choice)).toHex(), // player's pick
+    R5: SColl(SByte, p.answerHash).toHex(), // house commitment blake2b256(secret ++ side)
+    R6: SSigmaProp(SGroupElement(key.publicKey)).toHex(),
+    R7: SSigmaProp(SGroupElement(playerPk)).toHex(),
+  });
+  const build = (choice, inputs, all) => {
+    const outs = [new OutputBuilder(2n * price, p.gameAddress).setAdditionalRegisters(regs(choice))]; // OUTPUTS(0) = the one game box
+    if (sum > price) outs.push(new OutputBuilder(sum - price, houseAddress)); // house change, exact
+    return new TransactionBuilder(p.height)
+      .from(inputs, { ensureInclusion: all })
+      .configureSelector((s) => s.ensureInclusion(picked.map((b) => b.boxId)))
+      .to(outs)
+      .sendChangeTo(p.playerAddress) // player pays the fee; the rest of the player's inputs come back to them
+      .payFee(fee)
+      .build()
+      .toEIP12Object();
+  };
+
+  const head = build("HEAD", [...picked, ...p.playerBoxes.map(box)], false);
+  const tail = build("TAIL", head.inputs.map((i) => box(i)), true); // same inputs: only one version can confirm
+  const offers = {};
+  for (const [choice, unsigned] of [["HEAD", head], ["TAIL", tail]]) {
+    const ids = unsigned.inputs.map((i) => i.boxId);
+    if (ids.join() !== head.inputs.map((i) => i.boxId).join()) throw new Error("HEAD/TAIL inputs differ");
+    const playerIndexes = unsigned.inputs.flatMap((i, n) => (i.ergoTree === houseTree ? [] : [n]));
+    if (!playerIndexes.length) throw new Error("not enough ERG in your wallet for this bet + fee");
+    // Prover signs every input with the house key; only the house inputs' proofs are valid, the player's are blanked
+    const signed = new Prover().signTransaction(unsigned, [key]);
+    signed.inputs = signed.inputs.map((inp, n) => (playerIndexes.includes(n) ? { ...inp, spendingProof: { proofBytes: "", extension: {} } } : inp));
+    offers[choice] = { txId: signed.id, unsigned, signed, playerIndexes };
+  }
+  process.stdout.write(json({ houseInputIds: picked.map((b) => b.boxId), offers }) + "\n");
+} catch (e) {
+  process.stdout.write(json({ error: e.message }) + "\n");
+  process.exitCode = 1;
+}

@@ -1,0 +1,191 @@
+// End-to-end self-check of the one-box coin flip: real app (php -S) + ergo_php CLI + bin/house-offer.mjs (house) +
+// public/js/flip-tx.js (player) against ergo_php's fake node, which verifies every submitted tx with sigmastate.
+// Nautilus' sign_tx_inputs is stood in for by Fleet's Prover. No network, no real ERG.
+// Run: node tests/e2e-fake-node.mjs   (ERGO_PHP_DIR defaults to ../ergo_php)
+import { spawn, execFile, execFileSync } from "node:child_process";
+import { createRequire, register } from "node:module";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import assert from "node:assert/strict";
+import { readFileSync, statSync, rmSync } from "node:fs";
+
+const app = resolve(import.meta.dirname, "..");
+const ergoPhp = resolve(process.env.ERGO_PHP_DIR ?? `${app}/../ergo_php`);
+// flip-tx.js imports bare "@fleet-sdk/*" (import map in the browser): resolve them from ergo_php's node_modules
+register("data:text/javascript," + encodeURIComponent(`
+  export function resolve(spec, ctx, next) {
+    return next(spec, spec.startsWith("@fleet-sdk/") ? { ...ctx, parentURL: ${JSON.stringify(pathToFileURL(`${ergoPhp}/package.json`).href)} } : ctx);
+  }`));
+const req = createRequire(`${ergoPhp}/package.json`);
+const { ErgoAddress, TransactionBuilder, OutputBuilder } = await import(req.resolve("@fleet-sdk/core"));
+const { ErgoHDKey, Prover } = await import(req.resolve("@fleet-sdk/wallet"));
+const { SColl, SByte, SSigmaProp, SGroupElement } = await import(req.resolve("@fleet-sdk/serializer"));
+const { buildClaim, completeOffer, toBox, FEE } = await import(`${app}/public/js/flip-tx.js`);
+const { startFakeNode } = await import(`${ergoPhp}/fake-node.mjs`);
+
+const cli = `${ergoPhp}/ergo-wallet.mjs`;
+const newWallet = () => JSON.parse(execFileSync("node", [cli, "new"]));
+const house = newWallet();
+const node = await startFakeNode();
+// several house boxes: the offer has to pick enough of them
+for (const v of [300_000_000, 200_000_000, 5_000_000_000]) node.fund(ErgoAddress.fromBase58(house.address).ergoTree, v);
+
+const nodeApi = async (path, body) => (await fetch(node.url + path, body === undefined ? {} : { method: "POST", body, headers: { "content-type": "application/json" } })).json();
+const unspent = (address) => nodeApi("/blockchain/box/unspent/byAddress?includeUnconfirmed=true&excludeMempoolSpent=true&limit=100", JSON.stringify(address));
+const submit = async (tx) => {
+  const r = await fetch(`${node.url}/transactions`, { method: "POST", body: JSON.stringify(tx) });
+  return { ok: r.status === 200, body: await r.json() };
+};
+// async: the fake node lives in this process, a sync child would block it from answering the CLI
+const houseCli = (...args) => new Promise((ok) => execFile("node", [cli, ...args], { env: { ...process.env, ERGO_MNEMONIC: house.mnemonic, ERGO_NODE_URL: node.url, ERGO_NETWORK: "mainnet" } }, (_, out) => ok(JSON.parse(out))));
+
+// stand-in for Nautilus' EIP-12 API
+const playerKey = ErgoHDKey.fromMnemonicSync(newWallet().mnemonic).deriveChild(0);
+const ergo = {
+  address: playerKey.address.encode(),
+  height: async () => (await nodeApi("/info")).fullHeight,
+  balance: async () => Number((await nodeApi("/blockchain/balance", JSON.stringify(ergo.address))).confirmed.nanoErgs),
+  // sign_tx_inputs: proofs for the requested inputs only, as [{boxId, spendingProof}]
+  signInputs: (unsigned, indexes) => { const s = new Prover().signTransaction(unsigned, [playerKey]); return indexes.map((n) => s.inputs[n]); },
+  signAll: (unsigned) => new Prover().signTransaction(unsigned, [playerKey]),
+};
+node.fund(playerKey.address.ergoTree, 1_000_000_000);
+
+const port = 8089 + Math.floor(Math.random() * 500);
+// variables_order=EGPCS fills $_ENV from these vars, so CI's .env loader does not override them
+const php = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port}`, "-t", "public", "public/index.php"], {
+  cwd: app,
+  env: { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic },
+  stdio: "ignore",
+});
+process.on("exit", () => php.kill());
+const base = `http://127.0.0.1:${port}`;
+for (let i = 0; ; i++) { try { await fetch(base); break; } catch { if (i > 50) throw new Error("server did not start"); await new Promise((r) => setTimeout(r, 200)); } }
+
+const jar = new Map();
+let csrf = "";
+async function call(path, body) {
+  const cookie = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+  const r = await fetch(base + path, {
+    method: body ? "POST" : "GET",
+    headers: { cookie, "Content-Type": "application/json", "X-CSRF-TOKEN": csrf, "X-Requested-With": "XMLHttpRequest" },
+    body: body && JSON.stringify(body),
+  });
+  for (const c of r.headers.getSetCookie()) { const [kv] = c.split(";"); const i = kv.indexOf("="); jar.set(kv.slice(0, i), kv.slice(i + 1)); }
+  const text = await r.text();
+  try { return { status: r.status, ...JSON.parse(text) }; } catch { return { status: r.status, html: text }; }
+}
+// round files this test makes (fake-node games) are removed on exit, so writable/rounds keeps only real ones
+const testRounds = new Set();
+process.on("exit", () => testRounds.forEach((h) => rmSync(`${app}/writable/rounds/${h}.json`, { force: true })));
+const start = async (bet = "0.05") => { const r = await call("/api/start", { bet, address: ergo.address }); if (r.answerHash) testRounds.add(r.answerHash); return r; };
+const reveal = () => call("/api/reveal", {});
+const complete = (offer) => completeOffer(offer, ergo.signInputs(offer.unsigned, offer.playerIndexes));
+// what the page does on HEAD/TAIL: Nautilus signs the player's inputs of that version, merged with the house proofs
+const play = async (round, choice) => {
+  const offer = round.offers[choice];
+  const res = await submit(complete(offer));
+  assert.ok(res.ok, JSON.stringify(res.body));
+  return offer;
+};
+
+// the token the browser uses is the one printed in the page (the CSRF cookie is HttpOnly)
+const page = (await call("/")).html;
+assert.match(page, /ErgoFlip/);
+csrf = JSON.parse(page.match(/const CSRF = ("[^"]*")/)[1]);
+const st = await call("/api/state");
+assert.equal(st.network, "mainnet", JSON.stringify(st));
+assert.equal(st.round, null);
+assert.match(st.contract.script, /sigmaProp\(revealed\)/, "contract source is published");
+assert.deepEqual(st.contract.constants, { head: "HEAD", tail: "TAIL" });
+
+const noCsrf = await fetch(`${base}/api/start`, { method: "POST", headers: { "Content-Type": "application/json", cookie: `ci_session=${jar.get("ci_session")}` }, body: "{}" });
+assert.notEqual(noCsrf.status, 200, "POST without CSRF token must fail");
+assert.equal((await call("/api/start", { bet: "0.05", address: "nope" })).status, 400, "bad address");
+assert.equal((await start("0.001")).status, 400, "bet below minimum");
+
+const BET = 50_000_000, fee = Number(FEE);
+let expected = 1_000_000_000, wins = 0, gameAddress;
+for (let i = 0; i < 4; i++) {
+  const round = await start();
+  assert.equal(round.status, 200, JSON.stringify(round));
+  assert.equal(round.secret, undefined, "secret must not leak before reveal");
+  assert.equal(round.side, undefined, "side must not leak before reveal");
+  const { HEAD, TAIL } = round.offers;
+  // Nautilus (ergo-lib) rejects [] where a map is expected; PHP turns {} into [] unless it keeps objects
+  assert.doesNotMatch(JSON.stringify(round.offers), /"(additionalRegisters|extension)":\[\]/, "empty maps must stay {}");
+  assert.notEqual(HEAD.txId, TAIL.txId);
+  // what the page's offerOk() checks: the game box is under the published contract, with the shown commitment
+  for (const o of [HEAD, TAIL]) {
+    assert.equal(o.unsigned.outputs[0].ergoTree, st.contract.ergoTree);
+    assert.equal(o.unsigned.outputs[0].additionalRegisters.R5, `0e20${round.answerHash}`);
+  }
+  assert.deepEqual(HEAD.unsigned.inputs.map((x) => x.boxId), TAIL.unsigned.inputs.map((x) => x.boxId), "both versions spend the same boxes");
+  assert.equal((await start()).answerHash, round.answerHash, "open offer is reused");
+  const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8"));
+  // the session (dumped by CI's debug toolbar in development) must never hold the result
+  const sess = readFileSync(`${app}/writable/session/ci_session${jar.get("ci_session")}`, "utf8");
+  assert.ok(!sess.includes(saved.secret) && !/"?side"?/.test(sess), "secret/side must not be in the session");
+  assert.equal(statSync(`${app}/writable/rounds/${round.answerHash}.json`).mode & 0o777, 0o600, "round file is owner-only");
+  assert.equal((await reveal()).pending, true, "not played yet");
+
+  const choice = i % 2 ? "HEAD" : "TAIL";
+  const offer = await play(round, choice);
+  assert.equal((await submit(complete(round.offers[choice === "HEAD" ? "TAIL" : "HEAD"]))).ok, false, "only one version can be submitted");
+  // ONE box holds both stakes
+  gameAddress = ErgoAddress.fromErgoTree(offer.unsigned.outputs[0].ergoTree).encode();
+  const games = (await unspent(gameAddress)).filter((b) => b.transactionId === offer.txId);
+  assert.equal(games.length, 1);
+  assert.equal(Number(games[0].value), 2 * BET);
+  assert.equal((await reveal()).pending, true, "game box still in mempool: no reveal");
+  node.mine();
+  const res = await reveal();
+  assert.equal(res.status, 200, JSON.stringify(res));
+  assert.equal(res.won, res.coin === res.choice);
+  assert.equal(res.choice, choice);
+  assert.equal(res.gameTx, offer.txId);
+  assert.equal(res.secret, saved.secret, "the secret was on disk before the offer went out");
+  assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8")).outcome, res.won ? "player" : "house");
+  expected -= BET + fee;
+  if (res.won) {
+    const [gameBox] = res.claims;
+    const hex = (s) => Buffer.from(s).toString("hex");
+    const attempt = await houseCli("send", "--box", gameBox.boxId, "--to", house.address, "--amount", String(2 * BET - fee), "--reg", `R4=bytes:${hex(res.coin)}`, "--reg", `R5=bytes:${hex(res.secret)}`);
+    assert.match(attempt.error ?? "", /^node 400/, `house must not take a player win: ${JSON.stringify(attempt)}`);
+    assert.equal((await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox, to: ergo.address, side: res.coin, secret: "wrong" })))).ok, false, "wrong secret must fail");
+    assert.ok((await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox, to: ergo.address, side: res.coin, secret: res.secret })))).ok);
+    expected += 2 * BET - fee;
+    wins++;
+  } else {
+    assert.equal(res.houseTxs.length, 1, "house took the box");
+  }
+  node.mine();
+}
+assert.equal(await ergo.balance(), expected, "player balance");
+console.log(`4 rounds ok (${wins} wins), player balance ${expected}`);
+
+// a box crafted at the game address with our commitment (not from an offer tx) must not trigger a reveal
+const round = await start();
+const pk = (a) => SSigmaProp(SGroupElement(ErgoAddress.fromBase58(a).getPublicKeys()[0])).toHex();
+// a box of its own: the player's other boxes may all be inputs of the open offer
+const spare = toBox(node.fund(playerKey.address.ergoTree, 200_000_000));
+const crafted = new TransactionBuilder(await ergo.height()).from([spare])
+  .to(new OutputBuilder(2n * BigInt(BET), gameAddress).setAdditionalRegisters({ R4: SColl(SByte, "48454144").toHex(), R5: SColl(SByte, round.answerHash).toHex(), R6: pk(house.address), R7: pk(ergo.address) }))
+  .sendChangeTo(ergo.address).payFee(FEE).build().toEIP12Object();
+assert.ok((await submit(ergo.signAll(crafted))).ok);
+node.mine();
+assert.equal((await reveal()).pending, true, "crafted box must not trigger a reveal");
+console.log("crafted game box ignored ok");
+
+// other bet: the old offer is cancelled (house inputs spent back) and can no longer be submitted
+const fresh = await start("0.02");
+assert.equal(fresh.status, 200, JSON.stringify(fresh));
+assert.notEqual(fresh.answerHash, round.answerHash);
+node.mine();
+assert.equal((await submit(complete(round.offers.HEAD))).ok, false, "cancelled offer must not confirm");
+await play(fresh, "TAIL");
+node.mine();
+const last = await reveal();
+assert.equal(last.status, 200, JSON.stringify(last));
+console.log(`bet change cancels the old offer ok (last round ${last.won ? "won" : "lost"})\nall e2e checks passed`);
+process.exit(0);

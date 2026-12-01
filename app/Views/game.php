@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en" data-theme="retro">
+<head>
+    <?= view('_head', [
+        'title'       => 'ErgoFlip — Provably fair coin flip on Ergo',
+        'description' => 'Flip a coin against the house on the Ergo blockchain. Bet ERG with your Nautilus wallet: both stakes go into one smart-contract box and the winner takes all.',
+        'path'        => '',
+        'jsonld'      => [
+            '@type'               => 'WebApplication',
+            'name'                => 'ErgoFlip',
+            'url'                 => site_url(),
+            'description'         => 'Provably fair coin flip game on the Ergo blockchain, played with the Nautilus wallet.',
+            'applicationCategory' => 'GameApplication',
+            'operatingSystem'     => 'Web browser with the Nautilus Wallet extension',
+            'image'               => base_url('img/og-banner.jpg'),
+        ],
+    ]) ?>
+    <script type="importmap">
+    {
+        "imports": {
+            "alpinejs": "https://esm.sh/alpinejs@3.14.9",
+            "@fleet-sdk/core": "https://esm.sh/@fleet-sdk/core@0.12.0",
+            "@fleet-sdk/serializer": "https://esm.sh/@fleet-sdk/serializer@0.11.0"
+        }
+    }
+    </script>
+</head>
+<body class="min-h-screen bg-base-200">
+<noscript>
+    <div class="max-w-3xl mx-auto p-4"><div class="pixel-box bg-base-100 p-5 text-xl">
+        ErgoFlip is a provably fair coin flip on the Ergo blockchain. It needs JavaScript and the Nautilus wallet extension.
+        <a class="link" href="<?= site_url('how-it-works') ?>">See how it works</a>.
+    </div></div>
+</noscript>
+<main x-data="game" x-cloak class="max-w-3xl mx-auto p-4 space-y-6">
+    <header class="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 pt-2">
+        <h1 class="font-pixel text-lg sm:text-2xl flex items-center gap-3 tracking-tight">
+            <img src="<?= base_url('img/coin-head.png') ?>" alt="" class="w-8 h-8"> ERGOFLIP
+            <span class="sr-only"> — provably fair coin flip on the Ergo blockchain</span>
+        </h1>
+        <div class="flex flex-wrap items-center gap-3">
+            <a class="pixel-btn btn btn-sm bg-base-100" href="<?= site_url('how-it-works') ?>"><?= icon('info-circle', 'w-4 h-4') ?> HOW IT WORKS</a>
+            <button class="pixel-btn btn btn-sm bg-base-100" @click="$refs.contract.showModal()"><?= icon('file-code', 'w-4 h-4') ?> CONTRACT</button>
+            <button class="pixel-btn btn btn-sm btn-square bg-base-100" @click="toggleMute()" :aria-label="muted ? 'Sound on' : 'Sound off'" :title="muted ? 'Sound on' : 'Sound off'" ><span x-show="!muted"><?= icon('volume') ?></span><span x-show="muted"><?= icon('volume-off') ?></span></button>
+            <span class="font-pixel text-[0.6rem] px-2 py-1 border-2 border-base-content uppercase" x-text="s.network || '…'"></span>
+        </div>
+    </header>
+
+    <div role="alert" class="pixel-box alert alert-error" x-show="error">
+        <span class="flex items-center gap-2"><?= icon('alert-triangle', 'w-6 h-6') ?><span x-text="error"></span></span>
+        <button class="btn btn-sm btn-ghost rounded-none" @click="error = ''" aria-label="Close"><?= icon('x') ?></button>
+    </div>
+
+    <!-- Wallet -->
+    <section class="pixel-box bg-base-100 p-5">
+        <template x-if="!address">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+                <p class="text-xl">Connect your Nautilus wallet to play. Bets sit in a contract: the server never holds your funds.</p>
+                <button class="pixel-btn btn btn-primary" @click="connect()" :disabled="busy"><?= icon('wallet', 'w-4 h-4') ?> CONNECT</button>
+            </div>
+        </template>
+        <template x-if="address">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="min-w-0">
+                    <div class="uppercase opacity-70 flex items-center gap-1"><?= icon('wallet', 'w-5 h-5') ?> Nautilus wallet</div>
+                    <div class="font-pixel text-lg sm:text-xl my-1"><span x-text="erg(balance)"></span> ERG</div>
+                    <div class="font-mono text-sm truncate opacity-70" x-text="address"></div>
+                </div>
+                <button class="pixel-btn btn btn-sm bg-base-100" @click="refresh()" :disabled="busy" aria-label="Refresh" title="Refresh"><?= icon('refresh', 'w-4 h-4') ?></button>
+            </div>
+        </template>
+    </section>
+
+    <!-- Game -->
+    <section class="pixel-box bg-base-100 p-6" x-show="address">
+        <div class="flex flex-col items-center text-center gap-5">
+            <div style="perspective: 800px">
+                <div class="coin relative" :class="waiting && 'spinning'" :style="!waiting && `transform: rotateY(${face === 'TAIL' ? 180 : 0}deg)`">
+                    <div><img src="<?= base_url('img/coin-head.png') ?>" alt="HEAD side: Ergo logo" class="w-full h-full drop-shadow-[6px_6px_0_rgba(0,0,0,0.35)]"></div>
+                    <div class="tail"><img src="<?= base_url('img/coin-tail.png') ?>" alt="TAIL side: ERG" class="w-full h-full drop-shadow-[6px_6px_0_rgba(0,0,0,0.35)]"></div>
+                </div>
+            </div>
+
+            <div x-show="step" role="status" class="w-full max-w-md border-4 border-dashed border-base-content bg-base-200 p-3 text-left text-xl">
+                <span class="blink"><?= icon('chevron-right', 'w-5 h-5 -mt-1') ?></span> <span x-text="step"></span>
+                <div x-show="joined?.txId && waiting"><a class="link" :href="tx(joined?.txId)" target="_blank" rel="noopener">View your transaction</a></div>
+            </div>
+
+            <template x-if="!s.round && !claim">
+                <div class="w-full max-w-sm space-y-4">
+                    <label class="block text-left">
+                        <span class="uppercase">Bet (ERG)</span>
+                        <input type="number" class="input w-full rounded-none border-4 border-base-content font-pixel text-sm mt-1" x-model="bet" :min="erg(s.minBet)" :max="erg(s.maxBet)" step="0.01">
+                    </label>
+                    <button class="pixel-btn btn btn-primary btn-lg w-full" @click="start()" :disabled="busy">
+                        <span class="loading loading-spinner" x-show="starting"></span> NEW GAME
+                    </button>
+                    <p class="opacity-70 leading-tight">The house picks a side, commits to it and pre-signs its stake. You pick next; both stakes go into one box.</p>
+                </div>
+            </template>
+
+            <template x-if="s.round">
+                <div class="w-full max-w-md space-y-4">
+                    <div class="grid grid-cols-2 border-4 border-base-content">
+                        <div class="p-3 border-r-4 border-base-content"><div class="uppercase opacity-70">Bet</div><div class="font-pixel text-base mt-1" x-text="erg(s.round.price)"></div></div>
+                        <div class="p-3"><div class="uppercase opacity-70">Win pays</div><div class="font-pixel text-base mt-1" x-text="erg(2 * s.round.price - fee)"></div></div>
+                    </div>
+                    <div class="text-base break-all opacity-80 leading-tight">House commitment (goes into R5 of the game box): <span class="font-mono text-xs" x-text="s.round.answerHash"></span></div>
+                    <div class="text-lg" :class="offerOk() ? 'text-success' : 'text-error'">
+                        <span x-show="offerOk()"><?= icon('circle-check', 'w-5 h-5 -mt-1') ?> Both offers lock the bets in the published contract</span>
+                        <span x-show="!offerOk()"><?= icon('circle-x', 'w-5 h-5 -mt-1') ?> Offer does not match the published contract: do not play</span>
+                        <button class="link" @click="$refs.contract.showModal()">view</button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-4" x-show="!waiting">
+                        <button class="pixel-btn btn h-auto py-4 flex-col gap-2 bg-base-100 hover:bg-warning" @click="flip('HEAD')" :disabled="busy"><img src="<?= base_url('img/coin-head.png') ?>" alt="" class="w-16 h-16">HEAD</button>
+                        <button class="pixel-btn btn h-auto py-4 flex-col gap-2 bg-base-100 hover:bg-warning" @click="flip('TAIL')" :disabled="busy"><img src="<?= base_url('img/coin-tail.png') ?>" alt="" class="w-16 h-16">TAIL</button>
+                    </div>
+                </div>
+            </template>
+
+            <template x-if="claim">
+                <div class="w-full max-w-sm space-y-3">
+                    <div class="font-pixel text-success text-sm">YOU WIN!</div>
+                    <p>Sign the prize claim in Nautilus.</p>
+                    <button class="pixel-btn btn btn-success w-full" @click="claimPrize()" :disabled="busy">CLAIM PRIZE</button>
+                </div>
+            </template>
+
+            <div x-show="last && !claim" class="w-full max-w-sm">
+                <div class="font-pixel text-base" :class="last?.won ? 'text-success' : 'text-error'" x-text="last?.won ? 'YOU WIN!' : 'GAME OVER'"></div>
+                <div class="text-xl mt-1" x-text="last && (last.won ? `+${erg(last.bet - 2 * fee)} ERG` : `The coin landed ${last.coin}`)"></div>
+            </div>
+        </div>
+    </section>
+
+    <!-- History (this browser) -->
+    <section class="pixel-box bg-base-100 p-5" x-show="history.length">
+        <h2 class="font-pixel text-sm mb-3">HIGH SCORES</h2>
+        <div class="overflow-x-auto">
+            <table class="table text-lg">
+                <thead class="text-base uppercase"><tr><th>You</th><th>Coin</th><th>Bet</th><th>Result</th><th>Proof</th></tr></thead>
+                <tbody>
+                <template x-for="h in history" :key="h.gameTx || h.createTx">
+                    <tr>
+                        <td x-text="h.choice"></td>
+                        <td x-text="h.coin"></td>
+                        <td x-text="erg(h.bet)"></td>
+                        <td><span class="font-pixel text-[0.6rem] px-2 py-1 border-2" :class="h.won ? 'border-success text-success' : 'border-error text-error'" x-text="h.won ? 'WIN' : 'LOSE'"></span></td>
+                        <td class="space-x-2">
+                            <a x-show="h.gameTx || h.joinTx" class="link" :href="tx(h.gameTx || h.joinTx)" target="_blank" rel="noopener">game</a>
+                            <template x-for="id in h.payTxs"><a class="link" :href="tx(id)" target="_blank" rel="noopener">payout</a></template>
+                            <button class="link" @click="verify = h; $refs.verify.showModal()">secret</button>
+                        </td>
+                    </tr>
+                </template>
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <dialog x-ref="contract" class="modal">
+        <div class="modal-box pixel-box max-w-3xl space-y-3">
+            <h3 class="font-pixel text-sm">GAME CONTRACT</h3>
+            <p class="leading-tight">Every game box is locked by this ErgoScript. Compile it with the constants below (each as <code>Coll[Byte]</code> of the UTF-8 text) and you get the ergoTree shown, which is what the game box in your offer uses.</p>
+            <pre class="bg-base-200 border-4 border-base-content p-3 overflow-x-auto font-mono text-sm leading-snug" x-text="s.contract?.script"></pre>
+            <div>
+                <div class="uppercase opacity-70">Constants</div>
+                <template x-for="(v, k) in s.contract?.constants"><div class="font-mono text-sm"><span x-text="k"></span> = "<span x-text="v"></span>"</div></template>
+            </div>
+            <div class="break-all">
+                <div class="uppercase opacity-70">P2S address</div>
+                <a class="link font-mono text-sm" :href="addressUrl(s.contract?.address)" target="_blank" rel="noopener" x-text="s.contract?.address"></a>
+            </div>
+            <div class="break-all">
+                <div class="uppercase opacity-70">ergoTree</div>
+                <div class="font-mono text-xs" x-text="s.contract?.ergoTree"></div>
+            </div>
+            <ul class="list-disc pl-5 leading-tight">
+                <li>R4 = your pick, R5 = house commitment, R6 = house key, R7 = your key.</li>
+                <li>To open the box the spender must reveal side + secret matching R5, and the side must be HEAD or TAIL.</li>
+                <li>Then only the winner's key can sign: yours if your pick equals the side, else the house's.</li>
+                <li>No timeout: an unclaimed box eventually goes to storage rent.</li>
+            </ul>
+            <div class="modal-action"><form method="dialog"><button class="pixel-btn btn">CLOSE</button></form></div>
+        </div>
+    </dialog>
+
+    <dialog x-ref="verify" class="modal">
+        <div class="modal-box pixel-box space-y-2 break-all">
+            <h3 class="font-pixel text-sm">VERIFY</h3>
+            <p>R5 of the game box = <code>blake2b256(secret ++ side)</code></p>
+            <p>secret: <code class="text-base" x-text="verify?.secret"></code></p>
+            <p>side: <code x-text="verify?.coin"></code></p>
+            <p>hash: <code class="text-base" x-text="verify?.answerHash"></code></p>
+            <p class="opacity-70">The contract only opens the box when secret + side match this hash, so the house cannot change its side after you pick.</p>
+            <div class="modal-action"><form method="dialog"><button class="pixel-btn btn">CLOSE</button></form></div>
+        </div>
+    </dialog>
+    <?= view('_footer') ?>
+</main>
+
+<script type="module">
+import Alpine from "alpinejs";
+import { completeOffer, buildClaim, FEE } from "<?= base_url('js/flip-tx.js') ?>";
+import { play, unlock } from "<?= base_url('js/sfx.js') ?>";
+
+const CSRF = <?= json_encode(csrf_hash()) ?>;
+const store = { get: (k, d) => JSON.parse(localStorage.getItem(`ergoflip.${k}`) ?? 'null') ?? d, set: (k, v) => localStorage.setItem(`ergoflip.${k}`, JSON.stringify(v)) };
+// Alpine state is made of Proxies, which Nautilus' postMessage cannot clone
+const plain = (o) => JSON.parse(JSON.stringify(o));
+
+Alpine.data('game', () => ({
+    s: {}, bet: '0.01', busy: false, starting: false, step: '', muted: store.get('muted', false), joined: store.get('joined', null), error: '', waiting: false, face: 'HEAD', last: null, verify: null,
+    address: '', balance: null, fee: Number(FEE), history: store.get('history', []), claim: store.get('claim', null),
+
+    async init() {
+        await this.run(async () => { this.s = await this.api('state'); });
+        // reconnect after reload: Nautilus injects ergoConnector a moment after page scripts run, so wait for it
+        for (let i = 0; i < 30 && !window.ergoConnector?.nautilus; i++) await new Promise((r) => setTimeout(r, 100));
+        if (store.get('connected') || await window.ergoConnector?.nautilus?.isConnected?.()) await this.connect();
+        if (this.s.round && this.joined?.answerHash === this.s.round.answerHash) this.poll();
+    },
+    play(name) { if (!this.muted) play(name).catch((e) => console.warn('[ergoflip] sound', e)); },
+    toggleMute() { this.muted = !this.muted; store.set('muted', this.muted); if (!this.muted) { unlock(); this.play('land'); } },
+    erg(n) { return n == null ? '…' : (Number(n) / 1e9).toLocaleString('en', { maximumFractionDigits: 9 }); },
+    // ergexplorer.com picks testnet from its own localStorage (no testnet host to link to), so testnet links use the official explorer
+    explorer(kind, id) { return this.s.network === 'testnet' ? `https://testnet.ergoplatform.com/en/${kind}/${id}` : `https://ergexplorer.com/${kind}/${id}`; },
+    addressUrl(a) { return this.explorer('addresses', a); },
+    // both versions must put the game box (OUTPUTS(0)) under the published contract, with the shown commitment in R5
+    offerOk() {
+        const r = this.s.round, tree = this.s.contract?.ergoTree;
+        return !!(r && tree) && ['HEAD', 'TAIL'].every((c) => {
+            const out = r.offers?.[c]?.unsigned?.outputs?.[0];
+            return out?.ergoTree === tree && out.additionalRegisters?.R5 === `0e20${r.answerHash}` && String(out.value) === String(2 * r.price);
+        });
+    },
+    tx(id) { return this.explorer('transactions', id); },
+
+    async api(path, body) {
+        const r = await fetch('<?= site_url('api') ?>/' + path, {
+            method: body ? 'POST' : 'GET',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'X-Requested-With': 'XMLHttpRequest' },
+            body: body && JSON.stringify(body),
+        });
+        const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+        if (!r.ok || data.error) throw new Error(data.error || data.message || `HTTP ${r.status}`);
+        return data;
+    },
+    async run(fn) {
+        this.busy = true; this.error = '';
+        // Nautilus rejects with {code, info}, not an Error
+        try { return await fn(); } catch (e) { console.error('[ergoflip]', e); this.error = e?.message || e?.info || JSON.stringify(e); } finally { this.busy = false; }
+    },
+
+    connect() {
+        return this.run(async () => {
+            if (!window.ergoConnector?.nautilus) throw new Error('Nautilus Wallet (browser extension) is not installed');
+            if (!await ergoConnector.nautilus.connect()) { store.set('connected', false); throw new Error('Nautilus refused the connection'); }
+            this.address = await ergo.get_change_address();
+            this.balance = await ergo.get_balance();
+            store.set('connected', true);
+        });
+    },
+    refresh() { return this.run(async () => { this.balance = await ergo.get_balance(); this.s = await this.api('state'); }); },
+
+    async start() {
+        this.starting = true;
+        this.step = 'The house is picking a side and pre-signing its stake…';
+        await this.run(async () => {
+            this.last = null;
+            this.s.round = await this.api('start', { bet: String(this.bet), address: this.address });
+        });
+        this.starting = false; this.step = '';
+    },
+
+    async flip(choice) {
+        unlock(); // inside the click: browsers only start audio from a user gesture
+        this.play('toss');
+        await this.run(async () => {
+            const round = this.s.round;
+            if (round.player !== this.address) throw new Error('This game was opened for another wallet, press Refresh');
+            if (!this.offerOk()) throw new Error('The offer does not match the published contract, not signing it');
+            const offer = plain(round.offers[choice]);
+            this.step = 'Sign the transaction in the Nautilus window (it may be behind your browser)…';
+            // the house already signed its inputs of this version; Nautilus signs only the player's
+            const mine = await ergo.sign_tx_inputs(offer.unsigned, offer.playerIndexes);
+            this.step = 'Submitting the transaction…';
+            const txId = await ergo.submit_tx(completeOffer(offer, mine));
+            this.joined = { answerHash: round.answerHash, txId, choice };
+            store.set('joined', this.joined);
+        });
+        if (this.joined?.answerHash === this.s.round?.answerHash) this.poll(); else this.step = '';
+    },
+
+    // the server reveals only once the game box is in a block
+    async poll() {
+        if (this.waiting) return;
+        this.waiting = true;
+        const t0 = Date.now(), choice = this.joined?.choice ? ` ${this.joined.choice}` : '';
+        const tick = setInterval(() => {
+            const sec = Math.round((Date.now() - t0) / 1000);
+            this.step = `You picked${choice}. Waiting for a block (usually ~2 min, ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} so far)…`;
+        }, 1000);
+        try {
+            for (;;) {
+                const res = await this.api('reveal', {});
+                if (!res.pending) { this.step = 'The house is revealing…'; return this.settle(res); }
+                await new Promise((r) => setTimeout(r, 15000));
+            }
+        } catch (e) { this.error = e.message; this.s.round = null; } finally { clearInterval(tick); this.waiting = false; this.step = ''; }
+    },
+
+    settle(res) {
+        this.face = res.coin; this.last = res; this.s.round = null;
+        this.joined = null; store.set('joined', null);
+        this.play('land'); this.play(res.won ? 'win' : 'lose');
+        const entry = { ...res, payTxs: res.houseTxs, claims: undefined };
+        this.history = [entry, ...this.history].slice(0, 20); store.set('history', this.history);
+        if (res.won) {
+            // kept in localStorage until claimed: the secret is all the player needs to collect (no timeout, no rush)
+            this.claim = { boxes: res.claims, side: res.coin, secret: res.secret, gameTx: res.gameTx };
+            store.set('claim', this.claim); // the player presses CLAIM PRIZE when ready: no Nautilus window pops up by itself
+        }
+    },
+
+    async claimPrize() {
+        this.step = 'You win! Sign the prize claim in the Nautilus window…';
+        await this.run(async () => {
+            const c = plain(this.claim), height = await ergo.get_current_height(), ids = [];
+            for (const gameBox of c.boxes) {
+                ids.push(await ergo.submit_tx(await ergo.sign_tx(buildClaim({ height, gameBox, to: this.address, side: c.side, secret: c.secret }))));
+            }
+            const h = this.history.find((x) => x.gameTx === c.gameTx);
+            if (h) { h.payTxs = ids; store.set('history', this.history); }
+            this.claim = null; store.set('claim', null);
+            this.balance = await ergo.get_balance();
+        });
+        this.step = '';
+    },
+}));
+
+Alpine.start();
+</script>
+</body>
+</html>
