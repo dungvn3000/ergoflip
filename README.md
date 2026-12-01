@@ -202,7 +202,7 @@ node tests/e2e-fake-node.mjs
 
 - [ ] `CI_ENVIRONMENT = production` (development shows the debug toolbar and detailed errors)
 - [ ] Web root is `public/` only; `.env` and `writable/` are not reachable over HTTP
-- [ ] `app.baseURL` set to the real domain; HTTPS with `cookie.secure = true`
+- [ ] `app.baseURL` set to the real domain (`https://…`) and a TLS certificate installed. In production HTTPS is forced automatically: HTTP is redirected with HSTS and cookies are `secure` (override only via `app.forceGlobalSecureRequests` / `cookie.secure` in `.env`)
 - [ ] Behind a reverse proxy / CDN: set `Config\App::$proxyIPs` so rate limits see the client IP, not the proxy's
 - [ ] `HOUSE_MNEMONIC` protected (file permissions or a secret manager); house wallet funded for `GAME_MAX_BET`
 - [ ] `writable/rounds/` backed up: a lost secret locks its game box for good

@@ -7,6 +7,13 @@ use DateTimeInterface;
 
 class Cookie extends BaseConfig
 {
+    /** ErgoFlip: session and CSRF cookies are HTTPS-only in production, unless .env sets cookie.secure explicitly. */
+    public function __construct()
+    {
+        parent::__construct();
+        if (ENVIRONMENT === 'production' && env('cookie.secure') === null) $this->secure = true;
+    }
+
     /**
      * --------------------------------------------------------------------------
      * Cookie Prefix

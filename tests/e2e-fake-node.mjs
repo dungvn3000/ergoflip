@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync, statSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 
 const app = resolve(import.meta.dirname, "..");
 const ergoPhp = resolve(process.env.ERGO_PHP_DIR ?? `${app}/../ergo_php`);
@@ -53,19 +54,27 @@ const ergo = {
 };
 node.fund(playerKey.address.ergoTree, 1_000_000_000);
 
-const port = 8089 + Math.floor(Math.random() * 500);
 // variables_order=EGPCS fills $_ENV from these vars, so CI's .env loader does not override them
 // rate limits off for the long run; checked on their own at the end
 // operator mails go to a temp file (NOTIFY_OUTBOX), never through SMTP
 const outbox = `${tmpdir()}/ergoflip-outbox-${process.pid}.txt`;
 process.on("exit", () => rmSync(outbox, { force: true }));
 const appEnv = { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic, THROTTLE_START_PER_MIN: "0", THROTTLE_API_PER_MIN: "0", NOTIFY_EMAIL: "operator@example.invalid", NOTIFY_OUTBOX: outbox };
-const php = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port}`, "-t", "public", "public/index.php"], { cwd: app, env: appEnv, stdio: "ignore" });
+// a PHP dev server on a port the OS says is free, checked to be the one answering (a server that failed to bind would
+// exit silently while an older one on that port answered: wrong env, wrong results)
+async function startPhp(extra = {}, name = "server") {
+  const port = await new Promise((ok) => { const s = createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => ok(p)); }); });
+  const proc = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port}`, "-t", "public", "public/index.php"], { cwd: app, env: { ...appEnv, ...extra }, stdio: "ignore" });
+  process.on("exit", () => proc.kill());
+  const url = `http://127.0.0.1:${port}`;
+  for (let i = 0; ; i++) { try { await fetch(`${url}/robots.txt`, { redirect: "manual" }); break; } catch { if (i > 50) throw new Error(`${name} did not start`); await new Promise((r) => setTimeout(r, 200)); } }
+  await new Promise((r) => setTimeout(r, 300));
+  if (proc.exitCode !== null) throw new Error(`${name} exited (port ${port} taken?)`);
+  return { proc, url };
+}
+const { url: base } = await startPhp({}, "server");
 const sparkWith = (extra, ...args) => new Promise((ok) => execFile("php", ["-d", "variables_order=EGPCS", "spark", ...args], { cwd: app, env: { ...appEnv, ...extra } }, (e, out, err) => ok({ code: e?.code ?? 0, out: out + err })));
 const spark = (...args) => sparkWith({}, ...args);
-process.on("exit", () => php.kill());
-const base = `http://127.0.0.1:${port}`;
-for (let i = 0; ; i++) { try { await fetch(base); break; } catch { if (i > 50) throw new Error("server did not start"); await new Promise((r) => setTimeout(r, 200)); } }
 
 const jar = new Map();
 let csrf = "";
@@ -556,11 +565,7 @@ for (const f of readdirSync(roundsDir).filter((f) => f.endsWith(".json") && !f.s
 }
 
 // ---- per-IP rate limit: a second server with start limited to 3 per minute
-const port2 = port + 1;
-const php2 = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port2}`, "-t", "public", "public/index.php"], { cwd: app, env: { ...appEnv, THROTTLE_START_PER_MIN: "3", THROTTLE_API_PER_MIN: "0" }, stdio: "ignore" });
-process.on("exit", () => php2.kill());
-const base2 = `http://127.0.0.1:${port2}`;
-for (let i = 0; ; i++) { try { await fetch(base2); break; } catch { if (i > 50) throw new Error("server 2 did not start"); await new Promise((r) => setTimeout(r, 200)); } }
+const { url: base2 } = await startPhp({ THROTTLE_START_PER_MIN: "3", THROTTLE_API_PER_MIN: "0" }, "server 2");
 const page2 = await fetch(base2);
 const cookie2 = page2.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
 const csrf2 = JSON.parse((await page2.text()).match(/const CSRF = ("[^"]*")/)[1]);
@@ -581,11 +586,7 @@ console.log("rate limit ok");
 
 // ---- an internal failure (here: the wallet CLI missing) is logged, never shown: no paths, no stderr
 {
-  const port3 = port + 2;
-  const php3 = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port3}`, "-t", "public", "public/index.php"], { cwd: app, env: { ...appEnv, ERGO_CLI: "/nonexistent-dir/ergo-wallet.mjs" }, stdio: "ignore" });
-  process.on("exit", () => php3.kill());
-  const base3 = `http://127.0.0.1:${port3}`;
-  for (let i = 0; ; i++) { try { await fetch(base3); break; } catch { if (i > 50) throw new Error("server 3 did not start"); await new Promise((r) => setTimeout(r, 200)); } }
+  const { proc: php3, url: base3 } = await startPhp({ ERGO_CLI: "/nonexistent-dir/ergo-wallet.mjs" }, "server 3");
   const c3 = await freshClient(base3);
   const r = await c3("/api/start", { bet: "0.05", address: ergo.address });
   assert.equal(r.status, 502, JSON.stringify(r));
@@ -594,6 +595,20 @@ console.log("rate limit ok");
   assert.match((await c3("/api/start", { bet: "0.001", address: ergo.address })).error ?? "", /^Bet must be between/, "player-facing errors still shown");
   php3.kill();
   console.log("internal errors hidden ok");
+}
+// ---- production forces HTTPS (redirect + HSTS, secure cookies) unless .env overrides it
+{
+  const prod = await startPhp({ CI_ENVIRONMENT: "production" }, "production server");
+  const r = await fetch(`${prod.url}/`, { redirect: "manual" });
+  assert.ok([301, 302, 303, 307, 308].includes(r.status), `HTTP is redirected in production (${r.status})`);
+  assert.match(r.headers.get("location") ?? "", /^https:\/\//, "to HTTPS");
+  assert.match(r.headers.get("strict-transport-security") ?? "", /max-age=\d+/, "with HSTS");
+  prod.proc.kill();
+  const local = await startPhp({ CI_ENVIRONMENT: "production", "app.forceGlobalSecureRequests": "false", "cookie.secure": "false" }, "local production server");
+  const page = await fetch(`${local.url}/`);
+  assert.equal(page.status, 200, "an explicit .env override still allows plain HTTP (local production test)");
+  local.proc.kill();
+  console.log("production HTTPS ok");
 }
 console.log("all e2e checks passed");
 process.exit(0);

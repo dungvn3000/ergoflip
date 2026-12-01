@@ -7,6 +7,17 @@ use CodeIgniter\Config\BaseConfig;
 class App extends BaseConfig
 {
     /**
+     * ErgoFlip: in production, HTTPS is forced (HTTP requests are redirected and an HSTS header is sent) unless .env
+     * sets app.forceGlobalSecureRequests explicitly. The page asks Nautilus to sign transactions: served over plain
+     * HTTP, anyone on the network could rewrite its scripts. Development keeps plain http://localhost working.
+     */
+    public function __construct()
+    {
+        parent::__construct();
+        if (ENVIRONMENT === 'production' && env('app.forceGlobalSecureRequests') === null) $this->forceGlobalSecureRequests = true;
+    }
+
+    /**
      * --------------------------------------------------------------------------
      * Base Site URL
      * --------------------------------------------------------------------------

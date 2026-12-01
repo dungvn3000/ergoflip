@@ -82,3 +82,11 @@
 # email.SMTPPass = <app password>
 # email.fromEmail = you@example.com
 # email.fromName = ErgoFlip
+
+#--------------------------------------------------------------------
+# ERGOFLIP HTTPS (forced automatically when CI_ENVIRONMENT = production; set explicitly only to override)
+#--------------------------------------------------------------------
+
+# app.forceGlobalSecureRequests = true   # redirect HTTP to HTTPS, send HSTS
+# cookie.secure = true                   # session/CSRF cookies over HTTPS only
+# Behind a reverse proxy / CDN that terminates TLS: list it in Config\App::$proxyIPs, or the redirect loops
