@@ -197,7 +197,8 @@ final class House
             // never the full offer txs (~20 KB, the session copy carries them): settling only needs the ids. Dropping the
             // key here also slims older files the next time they are written
             $r = array_diff_key(array_merge($saved, $r), ['offers' => true]);
-            $json = json_encode($r + ['savedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            // savedAt = the last write ($r + [...] would keep the first one: + never overrides an existing key)
+            $json = json_encode(array_merge($r, ['savedAt' => date('c')]), JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             self::writeAtomically($file, $json); // no offer goes out unless its secret is on disk
         } finally {
             flock($lock, LOCK_UN);

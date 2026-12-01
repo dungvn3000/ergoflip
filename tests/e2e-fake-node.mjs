@@ -532,6 +532,7 @@ assert.deepEqual(readdirSync(roundsDir).filter((f) => f.includes(".tmp.")), [], 
 for (const f of readdirSync(roundsDir).filter((f) => f.endsWith(".json") && !f.startsWith("."))) {
   assert.ok(JSON.parse(readFileSync(`${roundsDir}/${f}`, "utf8")).answerHash, `${f} is a complete round`);
   assert.equal(statSync(`${roundsDir}/${f}`).mode & 0o777, 0o600, `${f} is owner-only`);
+  { const r = JSON.parse(readFileSync(`${roundsDir}/${f}`, "utf8")); if (r.settledAt) assert.ok(r.savedAt >= r.settledAt, `${f}: savedAt is the last write`); }
   assert.ok(statSync(`${roundsDir}/${f}`).size < 4000 && !("offers" in JSON.parse(readFileSync(`${roundsDir}/${f}`, "utf8"))), `${f} stays small: no offer txs, even after reveal and settle`);
 }
 
