@@ -86,7 +86,7 @@ class SplitHouse extends BaseCommand
     private function openOfferBoxes(): array
     {
         $ids = [];
-        foreach (glob(WRITEPATH . 'rounds/*.json') ?: [] as $file) {
+        foreach (glob(House::roundsDir() . '/*.json') ?: [] as $file) {
             $r = json_decode((string) file_get_contents($file), true);
             if (! is_array($r) || isset($r['outcome']) || strtotime($r['savedAt'] ?? '') < time() - self::KEEP_OFFERS_SECONDS) continue;
             foreach ($r['houseInputIds'] ?? [] as $id) $ids[$id] = true;

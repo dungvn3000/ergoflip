@@ -7,7 +7,7 @@ import { createRequire, register } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
-import { readFileSync, statSync, rmSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, statSync, rmSync, readdirSync, existsSync, mkdtempSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
@@ -59,7 +59,10 @@ node.fund(playerKey.address.ergoTree, 1_000_000_000);
 // operator mails go to a temp file (NOTIFY_OUTBOX), never through SMTP
 const outbox = `${tmpdir()}/ergoflip-outbox-${process.pid}.txt`;
 process.on("exit", () => rmSync(outbox, { force: true }));
-const appEnv = { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic, THROTTLE_START_PER_MIN: "0", THROTTLE_API_PER_MIN: "0", NOTIFY_EMAIL: "operator@example.invalid", NOTIFY_OUTBOX: outbox };
+// fake games live in their own temp dir (ROUNDS_DIR): the real writable/rounds is never read, written or cleaned,
+// even while someone plays on the local app during a run
+const roundsDir = mkdtempSync(`${tmpdir()}/ergoflip-rounds-`);
+const appEnv = { ...process.env, ROUNDS_DIR: roundsDir, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic, THROTTLE_START_PER_MIN: "0", THROTTLE_API_PER_MIN: "0", NOTIFY_EMAIL: "operator@example.invalid", NOTIFY_OUTBOX: outbox };
 // a PHP dev server on a port the OS says is free, checked to be the one answering (a server that failed to bind would
 // exit silently while an older one on that port answered: wrong env, wrong results)
 async function startPhp(extra = {}, name = "server") {
@@ -89,12 +92,8 @@ async function call(path, body) {
   const text = await r.text();
   try { return { status: r.status, ...JSON.parse(text) }; } catch { return { status: r.status, html: text }; }
 }
-// every round file this run creates (fake-node games, whatever the path: start, other clients, cron) is removed on
-// exit, so writable/rounds and the stats page keep only real games
-const roundsDir = `${app}/writable/rounds`;
-const roundsBefore = new Set(existsSync(roundsDir) ? readdirSync(roundsDir) : []);
 process.on("exit", () => {
-  for (const f of existsSync(roundsDir) ? readdirSync(roundsDir) : []) if (!roundsBefore.has(f) && /\.json(\.lock)?$/.test(f)) rmSync(`${roundsDir}/${f}`, { force: true });
+  rmSync(roundsDir, { recursive: true, force: true });
   rmSync(`${app}/writable/cache/ergoflip_stats`, { force: true }); // stats cached while fake games existed
 });
 const start = (bet = "0.05") => call("/api/start", { bet, address: ergo.address });
@@ -204,14 +203,14 @@ for (let i = 0; i < 4; i++) {
   assert.deepEqual(HEAD.unsigned.inputs.map((x) => x.boxId), TAIL.unsigned.inputs.map((x) => x.boxId), "both versions spend the same boxes");
   assert.equal(HEAD.unsigned.inputs.length - HEAD.playerIndexes.length, 1, "one house box covers the bet: picked alone");
   assert.equal((await start()).answerHash, round.answerHash, "open offer is reused");
-  const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8"));
+  const saved = JSON.parse(readFileSync(`${roundsDir}/${round.answerHash}.json`, "utf8"));
   assert.deepEqual(saved.gameBoxIds, { HEAD: HEAD.signed.outputs[0].boxId, TAIL: TAIL.signed.outputs[0].boxId }, "game box ids known before play");
   assert.equal(saved.offers, undefined, "the round file keeps ids, not the full offer txs");
-  assert.ok(statSync(`${app}/writable/rounds/${round.answerHash}.json`).size < 4000, "round file stays small");
+  assert.ok(statSync(`${roundsDir}/${round.answerHash}.json`).size < 4000, "round file stays small");
   // the session (dumped by CI's debug toolbar in development) must never hold the result
   const sess = readFileSync(`${app}/writable/session/ci_session${jar.get("ci_session")}`, "utf8");
   assert.ok(!sess.includes(saved.secret) && !/"?side"?/.test(sess), "secret/side must not be in the session");
-  assert.equal(statSync(`${app}/writable/rounds/${round.answerHash}.json`).mode & 0o777, 0o600, "round file is owner-only");
+  assert.equal(statSync(`${roundsDir}/${round.answerHash}.json`).mode & 0o777, 0o600, "round file is owner-only");
   assert.equal((await reveal()).pending, true, "not played yet");
 
   const choice = i % 2 ? "HEAD" : "TAIL";
@@ -230,7 +229,7 @@ for (let i = 0; i < 4; i++) {
   assert.equal(res.choice, choice);
   assert.equal(res.gameTx, offer.txId);
   assert.equal(res.secret, saved.secret, "the secret was on disk before the offer went out");
-  assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8")).outcome, res.won ? "player" : "house");
+  assert.equal(JSON.parse(readFileSync(`${roundsDir}/${round.answerHash}.json`, "utf8")).outcome, res.won ? "player" : "house");
   expected -= BET + fee;
   if (res.won) {
     const [gameBox] = res.claims;
@@ -244,7 +243,7 @@ for (let i = 0; i < 4; i++) {
   } else {
     assert.equal(res.houseTxs.length, 0, "reveal never withdraws");
     await spark("ergoflip:settle"); // the one withdrawer
-    assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8")).houseTxs.length, 1, "the cron took the box");
+    assert.equal(JSON.parse(readFileSync(`${roundsDir}/${round.answerHash}.json`, "utf8")).houseTxs.length, 1, "the cron took the box");
   }
   node.mine();
 }
@@ -335,7 +334,7 @@ node.mine();
 for (const bet of ["0.01", "0.02", "0.03"]) await start(bet);
 assert.match((await spark("ergoflip:settle")).out, /\(([3-9]|\d{2,}) open offers skipped\)/, "unplayed offers skipped");
 for (const o of [o1, o2]) { // offers of a bet change that can never confirm now: retired, the cron stops checking them
-  assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${o.answerHash}.json`, "utf8")).outcome, "expired", "dead offer marked expired");
+  assert.equal(JSON.parse(readFileSync(`${roundsDir}/${o.answerHash}.json`, "utf8")).outcome, "expired", "dead offer marked expired");
 }
 const seen = { house: 0, player: 0 };
 for (let i = 0; i < 3; i++) {
@@ -346,7 +345,7 @@ for (let i = 0; i < 3; i++) {
   const pool = node.mempool.length;
   const st1 = await spark("ergoflip:settle");
   assert.equal(st1.code, 0, st1.out);
-  const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${g.answerHash}.json`, "utf8"));
+  const saved = JSON.parse(readFileSync(`${roundsDir}/${g.answerHash}.json`, "utf8"));
   if (saved.outcome === "house") {
     assert.match(st1.out, /house won, took box/);
     assert.equal(node.mempool.length, pool + 1, "one withdraw tx");
@@ -380,7 +379,7 @@ for (let i = 0; i < 10 && !dropped; i++) { // play until the house wins one
   await play(g, "TAIL");
   node.mine();
   await spark("ergoflip:settle");
-  const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${g.answerHash}.json`, "utf8"));
+  const saved = JSON.parse(readFileSync(`${roundsDir}/${g.answerHash}.json`, "utf8"));
   if (saved.outcome === "house") dropped = saved;
   else { const back = await reveal(); await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: back.claims[0], to: ergo.address, side: back.coin, secret: back.secret }))); node.mine(); }
 }
@@ -396,7 +395,7 @@ await spark("ergoflip:settle");
 assert.equal(node.mempool.length, 1, "pending: not re-sent again");
 node.mine();
 await spark("ergoflip:settle");
-const after = JSON.parse(readFileSync(`${app}/writable/rounds/${dropped.answerHash}.json`, "utf8"));
+const after = JSON.parse(readFileSync(`${roundsDir}/${dropped.answerHash}.json`, "utf8"));
 // the re-sent tx may even be byte-identical to the dropped one (same inputs, outputs and height): ids are deduplicated
 assert.ok(after.houseTxs.includes(resentId) && after.houseTxs.includes(dropped.houseTxs[0]), "both withdraw ids recorded");
 assert.equal(new Set(after.houseTxs).size, after.houseTxs.length, "no duplicate ids");
@@ -414,7 +413,7 @@ for (let i = 0; i < 10 && !raced; i++) {
   await play(g, "HEAD");
   node.mine();
   const [rv, cron] = await Promise.all([reveal(), spark("ergoflip:settle")]);
-  const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${g.answerHash}.json`, "utf8"));
+  const saved = JSON.parse(readFileSync(`${roundsDir}/${g.answerHash}.json`, "utf8"));
   if (saved.outcome === "house") raced = { rv, cron, saved };
   else { await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: rv.claims[0], to: ergo.address, side: rv.coin, secret: rv.secret }))); node.mine(); }
 }
@@ -426,7 +425,7 @@ assert.ok(raced.rv.houseTxs.every((t) => raced.saved.houseTxs.includes(t)), "the
 assert.doesNotMatch(raced.cron.out, /withdraw failed/, "the second one did not record a failure");
 node.mine();
 await spark("ergoflip:settle");
-assert.ok(JSON.parse(readFileSync(`${app}/writable/rounds/${raced.saved.answerHash}.json`, "utf8")).settledAt, "settled");
+assert.ok(JSON.parse(readFileSync(`${roundsDir}/${raced.saved.answerHash}.json`, "utf8")).settledAt, "settled");
 console.log("reveal and cron race ok");
 
 // ---- results without the session: by commitment (expired session, lost response, other device), claims by address
@@ -475,7 +474,7 @@ if (rr.won) {
   assert.deepEqual([again.won, again.claimed, again.claims.length], [true, true, 0], "claimed game: result, nothing left to claim");
 } else {
   await spark("ergoflip:settle");
-  assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${lost.answerHash}.json`, "utf8")).houseTxs.length, 1, "the cron took it");
+  assert.equal(JSON.parse(readFileSync(`${roundsDir}/${lost.answerHash}.json`, "utf8")).houseTxs.length, 1, "the cron took it");
   assert.equal((await listed()).length, 0, "house wins are never listed");
 }
 assert.equal((await reveal()).status, 200, "the original session gets the same result afterwards");

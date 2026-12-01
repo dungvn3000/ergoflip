@@ -134,10 +134,16 @@ final class House
         ])['txId'];
     }
 
+    /** Where round files live: writable/rounds, or ROUNDS_DIR (tests use a temp dir, never the real games). */
+    public static function roundsDir(): string
+    {
+        return rtrim((string) (env('ROUNDS_DIR') ?: WRITEPATH . 'rounds'), '/');
+    }
+
     /** The saved round file of a commitment (secret included), or null. */
     public static function loadRound(string $answerHash): ?array
     {
-        $file = WRITEPATH . 'rounds/' . basename($answerHash) . '.json';
+        $file = self::roundsDir() . '/' . basename($answerHash) . '.json';
         return is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: null) : null;
     }
 
@@ -150,7 +156,7 @@ final class House
     /** All saved round files. */
     public static function rounds(): array
     {
-        return array_values(array_filter(array_map(fn ($f) => json_decode((string) file_get_contents($f), true), glob(WRITEPATH . 'rounds/*.json') ?: []), 'is_array'));
+        return array_values(array_filter(array_map(fn ($f) => json_decode((string) file_get_contents($f), true), glob(self::roundsDir() . '/*.json') ?: []), 'is_array'));
     }
 
     /**
@@ -178,8 +184,8 @@ final class House
 
     public static function saveRound(array $r): void
     {
-        $dir = WRITEPATH . 'rounds';
-        if (! is_dir($dir) && ! mkdir($dir, 0700, true) && ! is_dir($dir)) throw new RuntimeException('cannot create writable/rounds');
+        $dir = self::roundsDir();
+        if (! is_dir($dir) && ! mkdir($dir, 0700, true) && ! is_dir($dir)) throw new RuntimeException('cannot create the rounds directory');
         $file = "$dir/{$r['answerHash']}.json";
         // read-merge-write under a lock: the player's reveal and the settle cron both write round files
         $lock = fopen("$file.lock", 'c') ?: throw new RuntimeException('cannot open the round lock');

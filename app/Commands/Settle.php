@@ -25,8 +25,8 @@ class Settle extends BaseCommand
     public function run(array $params)
     {
         // the only withdrawer: one run at a time, an overlapping run (cron firing while the last one is slow) just exits
-        if (! is_dir(WRITEPATH . 'rounds')) mkdir(WRITEPATH . 'rounds', 0700, true);
-        $lock = fopen(WRITEPATH . 'rounds/.settle.lock', 'c');
+        if (! is_dir(House::roundsDir())) mkdir(House::roundsDir(), 0700, true);
+        $lock = fopen(House::roundsDir() . '/.settle.lock', 'c');
         if (! $lock || ! flock($lock, LOCK_EX | LOCK_NB)) {
             CLI::write('Another ergoflip:settle run is in progress.');
             return EXIT_SUCCESS;
@@ -175,7 +175,7 @@ class Settle extends BaseCommand
      */
     private function notify(): void
     {
-        $stateFile = WRITEPATH . 'rounds/.notify.json';
+        $stateFile = House::roundsDir() . '/.notify.json';
         $state = is_file($stateFile) ? (json_decode((string) file_get_contents($stateFile), true) ?: []) : [];
         $settled = array_filter(House::rounds(), fn ($r) => in_array($r['outcome'] ?? null, ['player', 'house'], true) && ! isset($r['notifiedAt']));
 
