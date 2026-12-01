@@ -17,7 +17,7 @@ const { SColl, SByte, SSigmaProp, SGroupElement } = await import(req.resolve("@f
 
 const fail = (m) => { throw new Error(m); };
 const json = (o) => JSON.stringify(o, (_, v) => (typeof v === "bigint" ? String(v) : v));
-const hexOf = (s) => Buffer.from(s, "utf8").toString("hex");
+const SIDE = { HEAD: "0201", TAIL: "0200" }; // serialized Byte register of each side (House::SIDES)
 const box = (b) => ({ ...b, value: String(b.value), assets: (b.assets ?? []).map((t) => ({ tokenId: t.tokenId, amount: String(t.amount) })), additionalRegisters: Array.isArray(b.additionalRegisters) ? {} : b.additionalRegisters ?? {} });
 
 try {
@@ -80,7 +80,7 @@ try {
   const playerPk = ErgoAddress.fromBase58(p.playerAddress).getPublicKeys()[0];
   if (!playerPk) throw new Error("player address must be a regular wallet address (P2PK)");
   const regs = (choice) => ({
-    R4: SColl(SByte, hexOf(choice)).toHex(), // player's pick
+    R4: SIDE[choice], // player's pick
     R5: SColl(SByte, p.answerHash).toHex(), // house commitment blake2b256(secret ++ side)
     R6: SSigmaProp(SGroupElement(key.publicKey)).toHex(),
     R7: SSigmaProp(SGroupElement(playerPk)).toHex(),

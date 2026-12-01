@@ -1,7 +1,6 @@
 <?php
 /**
  * @var string $script    GAME_SCRIPT source
- * @var array  $constants compile-time constants (name => text)
  * @var array  $contract  ['ergoTree', 'address']
  * @var string $network
  * @var string $minBet    in ERG
@@ -85,9 +84,8 @@ $explorer = static fn (string $kind, string $id): string => $network === 'testne
 
     <section class="pixel-box bg-base-100 p-6 space-y-4">
         <h2 class="font-pixel text-sm">THE CONTRACT</h2>
-        <p class="text-xl">Every game box is locked by this ErgoScript. Compile it with the constants below (each as <code>Coll[Byte]</code> of the UTF-8 text) to get the ergoTree, and compare it with the game box on the explorer.</p>
+        <p class="text-xl">Every game box is locked by this ErgoScript. Compile it to get the ergoTree, and compare it with the game box on the explorer.</p>
         <pre class="bg-base-200 border-4 border-base-content p-3 overflow-x-auto font-mono text-sm leading-snug"><?= esc($script) ?></pre>
-        <div class="font-mono text-sm"><?php foreach ($constants as $k => $v): ?><div><?= esc($k) ?> = "<?= esc($v) ?>"</div><?php endforeach ?></div>
         <div class="break-all">
             <div class="uppercase opacity-70">P2S address</div>
             <a class="link font-mono text-sm" href="<?= esc($explorer('addresses', $contract['address']), 'attr') ?>" target="_blank" rel="noopener"><?= esc($contract['address']) ?></a>

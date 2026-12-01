@@ -165,12 +165,8 @@
     <dialog x-ref="contract" class="modal">
         <div class="modal-box pixel-box max-w-3xl space-y-3">
             <h3 class="font-pixel text-sm">GAME CONTRACT</h3>
-            <p class="leading-tight">Every game box is locked by this ErgoScript. Compile it with the constants below (each as <code>Coll[Byte]</code> of the UTF-8 text) and you get the ergoTree shown, which is what the game box in your offer uses.</p>
+            <p class="leading-tight">Every game box is locked by this ErgoScript. Compile it and you get the ergoTree shown, which is what the game box in your offer uses.</p>
             <pre class="bg-base-200 border-4 border-base-content p-3 overflow-x-auto font-mono text-sm leading-snug" x-text="s.contract?.script"></pre>
-            <div>
-                <div class="uppercase opacity-70">Constants</div>
-                <template x-for="(v, k) in s.contract?.constants"><div class="font-mono text-sm"><span x-text="k"></span> = "<span x-text="v"></span>"</div></template>
-            </div>
             <div class="break-all">
                 <div class="uppercase opacity-70">P2S address</div>
                 <a class="link font-mono text-sm" :href="addressUrl(s.contract?.address)" target="_blank" rel="noopener" x-text="s.contract?.address"></a>
@@ -194,7 +190,7 @@
             <h3 class="font-pixel text-sm">VERIFY</h3>
             <p>R5 of the game box = <code>blake2b256(secret ++ side)</code></p>
             <p>secret: <code class="text-base" x-text="verify?.secret"></code></p>
-            <p>side: <code x-text="verify?.coin"></code></p>
+            <p>side: <code x-text="verify?.coin"></code> = byte <code x-text="verify?.coin === 'HEAD' ? '0x01' : '0x00'"></code></p>
             <p>hash: <code class="text-base" x-text="verify?.answerHash"></code></p>
             <p class="opacity-70">The contract only opens the box when secret + side match this hash, so the house cannot change its side after you pick.</p>
             <div class="modal-action"><form method="dialog"><button class="pixel-btn btn">CLOSE</button></form></div>

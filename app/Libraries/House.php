@@ -45,13 +45,23 @@ final class House
     {
         $script = \App\Controllers\Game::GAME_SCRIPT;
         return cache()->remember('ergoflip_contract_' . md5($script . self::network()), 30 * 86400,
-            fn () => self::wallet()->compile($script, array_map(fn ($v) => 'bytes:' . bin2hex($v), \App\Controllers\Game::CONSTANTS)));
+            fn () => self::wallet()->compile($script));
     }
 
-    /** Value of a serialized Coll[Byte] register ("0e" + length + bytes) as a string. shortcut: 1-byte length only, enough for HEAD/TAIL. */
-    public static function collBytes(string $hex): string
+    /** On-chain value of each side: R4 of the game box is a Byte (GAME_SCRIPT); the commitment hashes it as one byte. */
+    public const SIDES = ['HEAD' => 1, 'TAIL' => 0];
+
+    /** Serialized Byte register of a side: "02" (type Byte) + the byte. */
+    public static function sideReg(string $side): string
     {
-        return str_starts_with($hex, '0e') ? (string) hex2bin(substr($hex, 4)) : '';
+        return sprintf('02%02x', self::SIDES[$side]);
+    }
+
+    /** Side recorded in a serialized register: 'HEAD', 'TAIL', or '' for anything else. */
+    public static function side(string $hex): string
+    {
+        foreach (self::SIDES as $s => $_) if ($hex === self::sideReg($s)) return $s;
+        return '';
     }
 
     /** GET (or POST with a JSON $post body) on the Ergo node (ERGO_NODE_URL); null on 404. */
@@ -129,7 +139,7 @@ final class House
     public static function withdraw(array $round, array $box): string
     {
         return self::wallet()->send(self::address(), (string) ($box['value'] - self::FEE), boxes: [$box['boxId']], regs: [
-            'R4' => 'bytes:' . bin2hex($round['side']),
+            'R4' => 'hex:' . self::sideReg($round['side']),
             'R5' => 'bytes:' . bin2hex($round['secret']),
         ])['txId'];
     }

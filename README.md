@@ -31,18 +31,18 @@ The contract has **no timeout**: an unclaimed box eventually goes to Ergo's stor
 
 ```scala
 {
-  val playerChoice = SELF.R4[Coll[Byte]].get
+  val playerChoice = SELF.R4[Byte].get
   val answerHash   = SELF.R5[Coll[Byte]].get
   val housePk      = SELF.R6[SigmaProp].get
   val playerPk     = SELF.R7[SigmaProp].get
-  val houseChoice  = OUTPUTS(0).R4[Coll[Byte]].get
+  val houseChoice  = OUTPUTS(0).R4[Byte].get
   val secret       = OUTPUTS(0).R5[Coll[Byte]].get
-  val revealed = blake2b256(secret ++ houseChoice) == answerHash && (houseChoice == head || houseChoice == tail)
+  val revealed = blake2b256(secret ++ Coll(houseChoice)) == answerHash && (houseChoice == 1 || houseChoice == 0)
   sigmaProp(revealed) && (if (playerChoice == houseChoice) playerPk else housePk)
 }
 ```
 
-Constants: `head = "HEAD"`, `tail = "TAIL"` (UTF-8, `Coll[Byte]`). Source of truth: `Game::GAME_SCRIPT` in `app/Controllers/Game.php`.
+R4 is a `Byte`: HEAD = 1, TAIL = 0. The commitment is `blake2b256(secret ++ side byte)`. No compile-time constants. Source of truth: `Game::GAME_SCRIPT` in `app/Controllers/Game.php`.
 
 ## Ergo (eUTXO) vs Ethereum (accounts)
 

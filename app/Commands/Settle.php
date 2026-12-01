@@ -73,7 +73,7 @@ class Settle extends BaseCommand
                 $now = House::loadRound($r['answerHash']);
                 if (($now['outcome'] ?? null) === 'player' || ! empty($now['houseTxs'])) continue;
 
-                $choice = House::collBytes($box['additionalRegisters']['R4'] ?? '');
+                $choice = House::side($box['additionalRegisters']['R4'] ?? '');
                 $base = ['answerHash' => $r['answerHash'], 'choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId']];
                 if ($choice === $r['side']) {
                     House::saveRound($base + ['outcome' => 'player', 'houseTxs' => []]);
@@ -123,7 +123,7 @@ class Settle extends BaseCommand
             $spentBy = $box['spentTransactionId'] ?? null;
             if ($spentBy === null) return; // the game box's spend is still pending: decide on a later run
             $reg = $box['additionalRegisters']['R4'] ?? '';
-            $choice = House::collBytes(is_array($reg) ? ($reg['serializedValue'] ?? '') : $reg);
+            $choice = House::side(is_array($reg) ? ($reg['serializedValue'] ?? '') : $reg);
             $base = ['answerHash' => $r['answerHash'], 'choice' => $choice, 'gameTx' => $spender, 'gameBox' => $id];
             House::saveRound($choice === $r['side']
                 ? $base + ['outcome' => 'player', 'claimTx' => $spentBy]

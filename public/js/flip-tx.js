@@ -5,6 +5,7 @@ import { SColl, SByte, SSigmaProp, SGroupElement } from "@fleet-sdk/serializer";
 
 export const FEE = RECOMMENDED_MIN_FEE_VALUE; // 1100000, same as Game::FEE on the server
 
+export const SIDE = { HEAD: "0201", TAIL: "0200" }; // serialized Byte register of each side (House::SIDES)
 const utf8hex = (s) => Array.from(new TextEncoder().encode(s), (b) => b.toString(16).padStart(2, "0")).join("");
 // registers as serialized hex: independent of which serializer copy the CDN bundled into core
 const bytes = (hex) => SColl(SByte, hex || new Uint8Array()).toHex();
@@ -35,7 +36,7 @@ export function checkOffer({ offer, choice, playerAddress, walletAddresses = [],
   const trees = new Set([playerAddress, ...walletAddresses].map((a) => ErgoAddress.fromBase58(a).ergoTree));
   if (game?.ergoTree !== contractTree) return "the game box is not under the published contract";
   if (BigInt(game.value) !== 2n * BigInt(price)) return "the game box does not hold 2 × the bet";
-  if (regs.R4 !== bytes(utf8hex(choice))) return `the game box does not record your pick (${choice})`;
+  if (regs.R4 !== SIDE[choice]) return `the game box does not record your pick (${choice})`;
   if (regs.R5 !== bytes(answerHash)) return "the game box does not hold the commitment you were shown";
   if (regs.R7 !== SSigmaProp(SGroupElement(me.getPublicKeys()[0])).toHex()) return "a win would not be payable to your wallet";
 
@@ -79,7 +80,7 @@ export function buildClaim({ height, gameBox, to, side, secret }) {
   const box = toBox(gameBox);
   return new TransactionBuilder(height)
     .from([box])
-    .to(new OutputBuilder(BigInt(box.value) - FEE, to).setAdditionalRegisters({ R4: bytes(utf8hex(side)), R5: bytes(utf8hex(secret)) }))
+    .to(new OutputBuilder(BigInt(box.value) - FEE, to).setAdditionalRegisters({ R4: SIDE[side], R5: bytes(utf8hex(secret)) }))
     .sendChangeTo(to)
     .payFee(FEE)
     .build()

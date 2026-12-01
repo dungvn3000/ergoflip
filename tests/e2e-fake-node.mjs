@@ -23,7 +23,7 @@ const req = createRequire(`${ergoPhp}/package.json`);
 const { ErgoAddress, TransactionBuilder, OutputBuilder } = await import(req.resolve("@fleet-sdk/core"));
 const { ErgoHDKey, Prover } = await import(req.resolve("@fleet-sdk/wallet"));
 const { SColl, SByte, SSigmaProp, SGroupElement } = await import(req.resolve("@fleet-sdk/serializer"));
-const { buildClaim, completeOffer, checkOffer, toBox, FEE } = await import(`${app}/public/js/flip-tx.js`);
+const { buildClaim, completeOffer, checkOffer, toBox, FEE, SIDE } = await import(`${app}/public/js/flip-tx.js`);
 const { startFakeNode } = await import(`${ergoPhp}/fake-node.mjs`);
 
 const cli = `${ergoPhp}/ergo-wallet.mjs`;
@@ -129,7 +129,7 @@ const st = await call("/api/state");
 assert.equal(st.network, "mainnet", JSON.stringify(st));
 assert.equal(st.round, null);
 assert.match(st.contract.script, /sigmaProp\(revealed\)/, "contract source is published");
-assert.deepEqual(st.contract.constants, { head: "HEAD", tail: "TAIL" });
+assert.equal(st.contract.constants, undefined, "the script compiles without constants");
 
 const noCsrf = await fetch(`${base}/api/start`, { method: "POST", headers: { "Content-Type": "application/json", cookie: `ci_session=${jar.get("ci_session")}` }, body: "{}" });
 assert.notEqual(noCsrf.status, 200, "POST without CSRF token must fail");
@@ -496,7 +496,7 @@ console.log(`results without the session ok (${rr.won ? "player won, claimed via
     const box = (await unspent(gameAddress)).find((b) => b.boxId === r.gameBoxIds[choice]);
     if (choice !== r.side && !seen.house) {
       // the cron was killed between its withdraw and its save: the withdraw is on chain, the round knows nothing
-      const w = await houseCli("send", "--box", box.boxId, "--to", house.address, "--amount", String(Number(box.value) - fee), "--reg", `R4=bytes:${hex(r.side)}`, "--reg", `R5=bytes:${hex(r.secret)}`);
+      const w = await houseCli("send", "--box", box.boxId, "--to", house.address, "--amount", String(Number(box.value) - fee), "--reg", `R4=hex:${SIDE[r.side]}`, "--reg", `R5=bytes:${hex(r.secret)}`);
       assert.ok(w.txId, JSON.stringify(w));
       node.mine();
       await spark("ergoflip:settle");

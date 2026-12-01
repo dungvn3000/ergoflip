@@ -25,23 +25,20 @@ class Game extends BaseController
     private const MAX_WALLET_ADDRESSES = 20; // addresses of one wallet read for a bet (Nautilus' used addresses)
     private const PLAYER_BOXES = 50;      // newest boxes of the player read for a bet (the address is not authenticated)         // bet changes kept per session (each old offer stays valid until one confirms)
 
-    // R4 player's pick, R5 house commitment, R6 house key, R7 player key; OUTPUTS(0).R4/R5 = revealed side + secret.
+    // R4 player's pick (Byte: HEAD = 1, TAIL = 0), R5 house commitment, R6 house key, R7 player key; OUTPUTS(0).R4/R5 = revealed side + secret.
     // The side must be HEAD or TAIL, so the house cannot commit to a side nobody can ever match.
     public const GAME_SCRIPT = <<<'ES'
     {
-      val playerChoice = SELF.R4[Coll[Byte]].get
+      val playerChoice = SELF.R4[Byte].get
       val answerHash   = SELF.R5[Coll[Byte]].get
       val housePk      = SELF.R6[SigmaProp].get
       val playerPk     = SELF.R7[SigmaProp].get
-      val houseChoice  = OUTPUTS(0).R4[Coll[Byte]].get
+      val houseChoice  = OUTPUTS(0).R4[Byte].get
       val secret       = OUTPUTS(0).R5[Coll[Byte]].get
-      val revealed = blake2b256(secret ++ houseChoice) == answerHash && (houseChoice == head || houseChoice == tail)
+      val revealed = blake2b256(secret ++ Coll(houseChoice)) == answerHash && (houseChoice == 1 || houseChoice == 0)
       sigmaProp(revealed) && (if (playerChoice == houseChoice) playerPk else housePk)
     }
     ES;
-
-    /** Compile-time constants of GAME_SCRIPT, as UTF-8 text (compiled as Coll[Byte]). */
-    public const CONSTANTS = ['head' => 'HEAD', 'tail' => 'TAIL'];
 
     public function index(): string
     {
@@ -125,7 +122,6 @@ class Game extends BaseController
     {
         return view('how', [
             'script'    => self::GAME_SCRIPT,
-            'constants' => self::CONSTANTS,
             'contract'  => $this->contract(),
             'network'   => $this->network(),
             'minBet'    => ErgoWallet::fromNano(self::MIN_BET),
@@ -141,8 +137,8 @@ class Game extends BaseController
             'round'   => ($r = $this->round()) ? $this->publicRound($r) : null,
             'minBet'  => self::MIN_BET,
             'maxBet'  => $this->maxBet(),
-            // for players to check: recompile the script with these constants and compare with the game box's ergoTree
-            'contract' => ['script' => self::GAME_SCRIPT, 'constants' => self::CONSTANTS] + $this->contract(),
+            // for players to check: recompile the script and compare with the game box's ergoTree
+            'contract' => ['script' => self::GAME_SCRIPT] + $this->contract(),
         ]);
     }
 
@@ -189,7 +185,7 @@ class Game extends BaseController
 
             $side = random_int(0, 1) ? 'HEAD' : 'TAIL';
             $secret = bin2hex(random_bytes(16));
-            $answerHash = ErgoWallet::blake2b256($secret . $side);
+            $answerHash = ErgoWallet::blake2b256($secret . chr(House::SIDES[$side]));
             $playerBoxes = [];
             $truncated = false; // one address had more boxes than we read: its older ones were not considered
             try {
@@ -282,7 +278,7 @@ class Game extends BaseController
             if ($house->status($box['transactionId'])['status'] !== 'confirmed') return ['pending' => true];
 
             $r += $this->loadRound($r['answerHash']); // secret + side, from the round file only
-            $choice = self::collBytes($box['additionalRegisters']['R4'] ?? '');
+            $choice = House::side($box['additionalRegisters']['R4'] ?? '');
             $won = $choice === $r['side'];
             // a house win is only recorded here: the settle cron is the one place that withdraws (no two withdrawers)
             $r += ['choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId'], 'houseTxs' => []];
@@ -325,7 +321,7 @@ class Game extends BaseController
                 // work only for wins) let a player time this endpoint to learn the result while the game tx was still
                 // in the mempool, and try to replace a losing one
                 if ($box === null || House::node('/blockchain/transaction/byId/' . $box['transactionId']) === null) continue;
-                if (self::collBytes($box['additionalRegisters']['R4'] ?? '') !== $r['side']) continue;
+                if (House::side($box['additionalRegisters']['R4'] ?? '') !== $r['side']) continue;
                 $claims[] = $this->result($r + ['choice' => $r['side'], 'gameTx' => $box['transactionId']], true, [$box]);
             }
             return ['claims' => $claims];
@@ -511,11 +507,6 @@ class Game extends BaseController
     private function houseAddress(): string
     {
         return House::address();
-    }
-
-    private static function collBytes(string $hex): string
-    {
-        return House::collBytes($hex);
     }
 
     private function network(): string
