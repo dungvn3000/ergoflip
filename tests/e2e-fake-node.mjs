@@ -8,6 +8,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { readFileSync, statSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
 
 const app = resolve(import.meta.dirname, "..");
 const ergoPhp = resolve(process.env.ERGO_PHP_DIR ?? `${app}/../ergo_php`);
@@ -53,7 +54,8 @@ node.fund(playerKey.address.ergoTree, 1_000_000_000);
 
 const port = 8089 + Math.floor(Math.random() * 500);
 // variables_order=EGPCS fills $_ENV from these vars, so CI's .env loader does not override them
-const appEnv = { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic };
+// rate limits off for the long run; checked on their own at the end
+const appEnv = { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic, THROTTLE_START_PER_MIN: "0", THROTTLE_API_PER_MIN: "0" };
 const php = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port}`, "-t", "public", "public/index.php"], { cwd: app, env: appEnv, stdio: "ignore" });
 const spark = (...args) => new Promise((ok) => execFile("php", ["-d", "variables_order=EGPCS", "spark", ...args], { cwd: app, env: appEnv }, (e, out, err) => ok({ code: e?.code ?? 0, out: out + err })));
 process.on("exit", () => php.kill());
@@ -267,5 +269,29 @@ for (let i = 0; i < 3; i++) {
   }
   node.mine();
 }
-console.log(`ergoflip:settle ok (${seen.house} house wins taken by cron, ${seen.player} player wins left for the claim)\nall e2e checks passed`);
+console.log(`ergoflip:settle ok (${seen.house} house wins taken by cron, ${seen.player} player wins left for the claim)`);
+
+// ---- per-IP rate limit: a second server with start limited to 3 per minute
+const port2 = port + 1;
+const php2 = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port2}`, "-t", "public", "public/index.php"], { cwd: app, env: { ...appEnv, THROTTLE_START_PER_MIN: "3", THROTTLE_API_PER_MIN: "0" }, stdio: "ignore" });
+process.on("exit", () => php2.kill());
+const base2 = `http://127.0.0.1:${port2}`;
+for (let i = 0; ; i++) { try { await fetch(base2); break; } catch { if (i > 50) throw new Error("server 2 did not start"); await new Promise((r) => setTimeout(r, 200)); } }
+const page2 = await fetch(base2);
+const cookie2 = page2.headers.getSetCookie().map((c) => c.split(";")[0]).join("; ");
+const csrf2 = JSON.parse((await page2.text()).match(/const CSRF = ("[^"]*")/)[1]);
+const start2 = () => fetch(`${base2}/api/start`, { method: "POST", headers: { cookie: cookie2, "Content-Type": "application/json", "X-CSRF-TOKEN": csrf2 }, body: JSON.stringify({ bet: "0.001", address: ergo.address }) });
+// fresh bucket: the throttler keeps its count in writable/cache across runs (key: bucket + md5 of the client IP)
+const bucket = `${app}/writable/cache/throttler_ergoflip-start-${createHash("md5").update("127.0.0.1").digest("hex")}`;
+for (const f of [bucket, `${bucket}Time`]) rmSync(f, { force: true });
+const codes = [];
+for (let i = 0; i < 4; i++) codes.push((await start2()).status);
+assert.deepEqual(codes.slice(0, 3), [400, 400, 400], "under the limit: requests reach the app (bet too small -> 400)");
+const limited = await start2();
+assert.equal(codes[3], 429, `4th start in a minute is rate limited, got ${codes}`);
+assert.equal(limited.status, 429);
+assert.ok(Number(limited.headers.get("retry-after")) >= 1, "Retry-After header");
+assert.match((await limited.json()).error, /Too many requests/);
+assert.equal((await fetch(`${base2}/api/state`, { headers: { cookie: cookie2 } })).status, 200, "other API calls have their own bucket");
+console.log("rate limit ok\nall e2e checks passed");
 process.exit(0);

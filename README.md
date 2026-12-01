@@ -78,6 +78,8 @@ ERGO_NETWORK = mainnet                 # or testnet
 ERGO_NODE_URL = https://sv1.erg.vn
 HOUSE_MNEMONIC = "fifteen words ..."   # house wallet; create one with: node ergo-wallet.mjs new
 GAME_MAX_BET = 1000000000              # nanoERG (1 ERG); min bet is 0.01 ERG
+THROTTLE_START_PER_MIN = 10            # per-IP limit on /api/start (spawns node processes); 0 = off
+THROTTLE_API_PER_MIN = 120             # per-IP limit on /api/state and /api/reveal; 0 = off
 
 # app.baseURL = 'https://your-domain/' # needed for canonical URLs, sitemap and social cards
 ```
@@ -136,8 +138,8 @@ version), use absolute paths, e.g. `/usr/bin/php`, and set `NODE_BIN` / `ERGO_CL
 
 End-to-end test against ergo_php's fake node (every transaction is verified with sigmastate; no network, no real ERG).
 It starts the app, plays several rounds as house and player, and checks balances, the contract, CSRF, crafted boxes,
-bet changes (no cancel transaction, old offers stay settleable), `ergoflip:split`, `ergoflip:settle`, and that secrets
-never reach the session:
+bet changes (no cancel transaction, old offers stay settleable), `ergoflip:split`, `ergoflip:settle`, the per-IP rate
+limit, and that secrets never reach the session:
 
 ```bash
 node tests/e2e-fake-node.mjs
@@ -151,6 +153,7 @@ node tests/e2e-fake-node.mjs
 | `app/Libraries/House.php` | House wallet and settings from `.env` (shared by the controller and commands) |
 | `app/Commands/SplitHouse.php` | `php spark ergoflip:split`: split the house wallet into equal boxes |
 | `app/Commands/Settle.php` | `php spark ergoflip:settle`: take the house wins of games nobody revealed |
+| `app/Filters/Throttle.php` | Per-IP rate limit on the API (`throttle:start`, `throttle:api`) |
 | `app/Views/game.php` | Game page (Alpine app: Nautilus, offers, reveal polling, claim) |
 | `app/Views/how.php` | How it works page |
 | `app/Views/_head.php`, `_footer.php` | Shared head (SEO, styles) and footer |
@@ -166,6 +169,7 @@ node tests/e2e-fake-node.mjs
 - [ ] `CI_ENVIRONMENT = production` (development shows the debug toolbar and detailed errors)
 - [ ] Web root is `public/` only; `.env` and `writable/` are not reachable over HTTP
 - [ ] `app.baseURL` set to the real domain; HTTPS with `cookie.secure = true`
+- [ ] Behind a reverse proxy / CDN: set `Config\App::$proxyIPs` so rate limits see the client IP, not the proxy's
 - [ ] `HOUSE_MNEMONIC` protected (file permissions or a secret manager); house wallet funded for `GAME_MAX_BET`
 - [ ] `writable/rounds/` backed up: a lost secret locks its game box for good
 - [ ] House wallet split into boxes (`php spark ergoflip:split`) and both cron entries installed (`ergoflip:settle`, `ergoflip:split --if-below`)
