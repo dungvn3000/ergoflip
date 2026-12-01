@@ -473,6 +473,13 @@ assert.equal((await reveal()).status, 200, "the original session gets the same r
 assert.equal((await other(`/api/claims?address=nope`)).status, 400);
 console.log(`results without the session ok (${rr.won ? "player won, claimed via the address list" : "house won"})`);
 
+// ---- round files are replaced atomically (temp file + rename): none half written, no temp file left behind
+assert.deepEqual(readdirSync(roundsDir).filter((f) => f.includes(".tmp.")), [], "no temp files left");
+for (const f of readdirSync(roundsDir).filter((f) => f.endsWith(".json") && !f.startsWith("."))) {
+  assert.ok(JSON.parse(readFileSync(`${roundsDir}/${f}`, "utf8")).answerHash, `${f} is a complete round`);
+  assert.equal(statSync(`${roundsDir}/${f}`).mode & 0o777, 0o600, `${f} is owner-only`);
+}
+
 // ---- stats page: settled games counted, no secret leaked
 {
   rmSync(`${app}/writable/cache/ergoflip_stats`, { force: true });

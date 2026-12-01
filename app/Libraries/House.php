@@ -158,6 +158,24 @@ final class House
      * the contract, a lost secret locks the game box for good. Merged into what is saved (callers holding the session
      * copy, without the secret, must never erase it). Owner-only file.
      */
+    /**
+     * Replaces $file with $data without ever leaving it empty or half written: every save rewrites the whole round,
+     * secret included, so a full disk or a killed process mid-write must not lose it. Written to a temp file in the
+     * same directory, flushed to disk, then renamed over $file (atomic on one filesystem): $file is always either the
+     * old version or the new one. Owner-only (0600).
+     */
+    private static function writeAtomically(string $file, string $data): void
+    {
+        $tmp = $file . '.tmp.' . bin2hex(random_bytes(4));
+        $h = fopen($tmp, 'x');
+        $ok = $h !== false && chmod($tmp, 0600) && fwrite($h, $data) === strlen($data) && fflush($h) && fsync($h);
+        if ($h !== false) fclose($h);
+        if (! $ok || ! rename($tmp, $file)) {
+            @unlink($tmp);
+            throw new RuntimeException('cannot save the round');
+        }
+    }
+
     public static function saveRound(array $r): void
     {
         $dir = WRITEPATH . 'rounds';
@@ -171,10 +189,8 @@ final class House
             // withdraw tx ids only accumulate: an empty or stale list never erases one
             if (isset($r['houseTxs'], $saved['houseTxs'])) $r['houseTxs'] = array_values(array_unique([...$saved['houseTxs'], ...$r['houseTxs']]));
             $r = array_merge($saved, $r);
-            if (file_put_contents($file, json_encode($r + ['savedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) {
-                throw new RuntimeException('cannot save the round'); // no offer goes out unless its secret is on disk
-            }
-            chmod($file, 0600);
+            $json = json_encode($r + ['savedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            self::writeAtomically($file, $json); // no offer goes out unless its secret is on disk
         } finally {
             flock($lock, LOCK_UN);
             fclose($lock);
