@@ -54,6 +54,17 @@ final class House
         return str_starts_with($hex, '0e') ? (string) hex2bin(substr($hex, 4)) : '';
     }
 
+    /** GET on the Ergo node (ERGO_NODE_URL); null on 404. */
+    public static function node(string $path): ?array
+    {
+        $url = rtrim(env('ERGO_NODE_URL', 'https://sv1.erg.vn'), '/') . $path;
+        $body = @file_get_contents($url, false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 15]]));
+        $status = (int) (explode(' ', http_get_last_response_headers()[0] ?? '')[1] ?? 0);
+        if ($status === 404) return null;
+        if ($body === false || $status !== 200) throw new RuntimeException("node $status: $path");
+        return json_decode($body, true, 512, JSON_BIGINT_AS_STRING) ?? throw new RuntimeException("node bad JSON: $path");
+    }
+
     /** House takes a game box it won: reveals side + secret in OUTPUTS(0).R4/R5. Returns the tx id. */
     public static function withdraw(array $round, array $box): string
     {

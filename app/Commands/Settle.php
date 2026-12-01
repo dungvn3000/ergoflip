@@ -33,11 +33,13 @@ class Settle extends BaseCommand
 
     private function settle(): void
     {
+        $rounds = House::rounds();
+        $resent = $this->watchWithdraws($rounds);
         // rounds still to settle: no outcome yet, or a house win whose withdraw failed
-        $todo = array_filter(House::rounds(), fn ($r) => isset($r['txIds'], $r['secret'], $r['side'])
+        $todo = array_filter($rounds, fn ($r) => isset($r['txIds'], $r['secret'], $r['side'])
             && (! isset($r['outcome']) || ($r['outcome'] === 'house' && empty($r['houseTxs']))));
         if (! $todo) {
-            CLI::write('Nothing to settle.');
+            CLI::write($resent ? "Re-sent $resent dropped house withdraws." : 'Nothing to settle.');
             return;
         }
 
@@ -73,6 +75,48 @@ class Settle extends BaseCommand
                 CLI::error("{$r['answerHash']}: withdraw failed, will retry: {$e->getMessage()}");
             }
         }
-        CLI::write("Settled $settled house wins, $waiting player wins waiting for their claim.");
+        CLI::write("Settled $settled house wins, $waiting player wins waiting for their claim" . ($resent ? ", re-sent $resent dropped withdraws." : '.'));
+    }
+
+    /**
+     * House wins whose withdraw was sent but not seen in a block yet (no settledAt): a tx can drop out of the mempool
+     * (node restart, eviction) and nothing else would ever send it again, leaving the box to storage rent.
+     *   last withdraw in a block, or the box spent by one of ours -> settledAt; still pending -> wait;
+     *   gone, and the box unspent with no pending spender      -> withdraw again (appended to houseTxs).
+     * A second withdraw can never double-pay: the box can be spent once. Returns how many were re-sent.
+     */
+    private function watchWithdraws(array $rounds): int
+    {
+        $house = House::wallet();
+        $resent = 0;
+        foreach ($rounds as $r) {
+            if (($r['outcome'] ?? null) !== 'house' || empty($r['houseTxs']) || isset($r['settledAt']) || ! isset($r['gameBox'], $r['secret'], $r['side'])) continue;
+            $last = end($r['houseTxs']);
+            $status = $house->status($last)['status'];
+            if ($status === 'pending') continue;
+            if ($status === 'confirmed') {
+                House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c')]);
+                continue;
+            }
+            // not_found: dropped. Re-send only if the box is still there and nothing is spending it
+            $box = House::node('/utxo/withPool/byId/' . $r['gameBox']);
+            if ($box === null) {
+                $spender = House::node('/blockchain/box/byId/' . $r['gameBox'])['spentTransactionId'] ?? null;
+                if ($spender !== null) {
+                    House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c'), 'houseTxs' => array_values(array_unique([...$r['houseTxs'], $spender]))]);
+                }
+                continue; // spent (recorded above) or not visible yet
+            }
+            if (House::node('/transactions/unconfirmed/inputs/byBoxId/' . $r['gameBox']) !== null) continue; // a pending tx spends it
+            try {
+                $tx = House::withdraw($r, $box);
+                House::saveRound(['answerHash' => $r['answerHash'], 'houseTxs' => [...$r['houseTxs'], $tx]]);
+                CLI::write("{$r['answerHash']}: withdraw {$last} dropped from the mempool, re-sent as $tx");
+                $resent++;
+            } catch (RuntimeException $e) {
+                CLI::error("{$r['answerHash']}: re-sending the dropped withdraw failed, will retry: {$e->getMessage()}");
+            }
+        }
+        return $resent;
     }
 }

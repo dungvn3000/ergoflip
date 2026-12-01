@@ -298,6 +298,36 @@ for (let i = 0; i < 3; i++) {
 }
 console.log(`ergoflip:settle ok (${seen.house} house wins taken by cron, ${seen.player} player wins left for the claim)`);
 
+// ---- a house withdraw that drops out of the mempool (node restart) is re-sent by the cron
+node.mine();
+let dropped = null;
+for (let i = 0; i < 10 && !dropped; i++) { // play until the house wins one
+  const g = await start("0.02");
+  await play(g, "TAIL");
+  node.mine();
+  await spark("ergoflip:settle");
+  const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${g.answerHash}.json`, "utf8"));
+  if (saved.outcome === "house") dropped = saved;
+  else { const back = await reveal(); await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: back.claims[0], to: ergo.address, side: back.coin, secret: back.secret }))); node.mine(); }
+}
+assert.ok(dropped, "the house won one of ten games");
+assert.equal(node.mempool.length, 1, "the withdraw is pending");
+node.mempool.splice(0); // the node restarts: its mempool is gone
+let sp2 = await spark("ergoflip:settle");
+assert.match(sp2.out, /dropped from the mempool, re-sent as [0-9a-f]{64}/, sp2.out);
+assert.equal(node.mempool.length, 1, "one new withdraw");
+assert.ok(node.mempool[0].inputs.some((x) => x.boxId === dropped.gameBox), "it spends the game box");
+await spark("ergoflip:settle");
+assert.equal(node.mempool.length, 1, "pending: not re-sent again");
+node.mine();
+await spark("ergoflip:settle");
+const after = JSON.parse(readFileSync(`${app}/writable/rounds/${dropped.answerHash}.json`, "utf8"));
+assert.equal(after.houseTxs.length, 2, "both withdraws recorded");
+assert.ok(after.settledAt, "settled once the withdraw is in a block");
+assert.equal((await unspent(ErgoAddress.fromErgoTree(st.contract.ergoTree).encode())).some((b) => b.boxId === dropped.gameBox), false, "the game box is spent");
+await reveal(); // clear the session's slot for the next checks
+console.log("dropped withdraw re-sent ok");
+
 // ---- results without the session: by commitment (expired session, lost response, other device), claims by address
 async function freshClient(baseUrl = base) {
   const jar2 = new Map();

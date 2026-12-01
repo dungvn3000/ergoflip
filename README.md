@@ -105,7 +105,8 @@ Open http://localhost:8080, connect Nautilus and play.
 The browser reveals a game only while the player's page is open, and a player who lost has no reason to come back.
 `php spark ergoflip:settle` goes through the saved rounds and, for every game box that is in a block and not settled
 yet, takes it when the house won (or records the player win, which then waits for the player's claim). It also retries
-house withdraws that failed. Running it twice never sends a second withdraw, and a player who comes back later sees the
+house withdraws that failed, re-sends a withdraw that dropped out of the mempool (node restart, eviction) and marks a
+round `settledAt` once its withdraw is in a block. Running it twice never sends a second withdraw, and a player who comes back later sees the
 result the cron recorded.
 
 ```cron

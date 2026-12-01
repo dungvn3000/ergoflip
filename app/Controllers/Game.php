@@ -441,11 +441,6 @@ class Game extends BaseController
     /** GET on the Ergo node; null on 404. */
     private function node(string $path): ?array
     {
-        $url = rtrim(env('ERGO_NODE_URL', 'https://sv1.erg.vn'), '/') . $path;
-        $body = @file_get_contents($url, false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 15]]));
-        $status = (int) (explode(' ', http_get_last_response_headers()[0] ?? '')[1] ?? 0);
-        if ($status === 404) return null;
-        if ($body === false || $status !== 200) throw new RuntimeException("node $status: $path");
-        return json_decode($body, true, 512, JSON_BIGINT_AS_STRING) ?? throw new RuntimeException("node bad JSON: $path");
+        return House::node($path);
     }
 }
