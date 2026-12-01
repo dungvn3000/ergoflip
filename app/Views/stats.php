@@ -113,7 +113,8 @@ $maxDay = max(1, ...array_values($s['daily']));
                             <td><span class="font-pixel text-[0.6rem] px-2 py-1 border-2 <?= $g['won'] ? 'border-success text-success' : 'border-error text-error' ?>"><?= $g['won'] ? 'PLAYER' : 'HOUSE' ?></span></td>
                             <td class="space-x-2">
                                 <?php if ($g['gameTx']): ?><a class="link" href="<?= esc($explorer('transactions', $g['gameTx'])) ?>" target="_blank" rel="noopener">game</a><?php endif ?>
-                                <?php if ($g['payTx']): ?><a class="link" href="<?= esc($explorer('transactions', $g['payTx'])) ?>" target="_blank" rel="noopener">payout</a><?php endif ?>
+                                <?php if ($g['payTx']): ?><a class="link" href="<?= esc($explorer('transactions', $g['payTx'])) ?>" target="_blank" rel="noopener"><?= $g['won'] ? 'claim' : 'payout' ?></a>
+                                <?php elseif ($g['won']): ?><span class="opacity-60">unclaimed</span><?php endif ?>
                             </td>
                         </tr>
                     <?php endforeach ?>

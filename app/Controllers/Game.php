@@ -50,10 +50,16 @@ class Game extends BaseController
     public function stats(): string
     {
         $stats = cache()->remember('ergoflip_stats', 60, function () {
+            $rounds = array_values(array_filter(House::rounds(), fn ($r) => in_array($r['outcome'] ?? null, ['player', 'house'], true) && isset($r['side'], $r['price'])));
+            usort($rounds, fn ($a, $b) => strcmp((string) ($b['savedAt'] ?? ''), (string) ($a['savedAt'] ?? '')));
             $games = [];
-            foreach (House::rounds() as $r) {
-                if (! in_array($r['outcome'] ?? null, ['player', 'house'], true) || ! isset($r['side'], $r['price'])) continue;
+            foreach ($rounds as $i => $r) {
                 $won = $r['outcome'] === 'player';
+                // a player win is paid by the player's own claim tx, which the server never sees: it is the tx that
+                // spent the game box (node extra index). Looked up for the latest games only, then kept in the round.
+                if ($won && $i < 20 && ! isset($r['claimTx']) && ($r['claimTx'] = $this->claimTx($r))) {
+                    House::saveRound(['answerHash' => $r['answerHash'], 'claimTx' => $r['claimTx']]);
+                }
                 $games[] = [
                     'at'     => $r['savedAt'] ?? null,
                     'player' => $r['player'] ?? '',
@@ -63,10 +69,9 @@ class Game extends BaseController
                     'choice' => $r['choice'] ?? ($won ? $r['side'] : ($r['side'] === 'HEAD' ? 'TAIL' : 'HEAD')),
                     'won'    => $won,
                     'gameTx' => $r['gameTx'] ?? null,
-                    'payTx'  => $won ? null : (end($r['houseTxs']) ?: null),
+                    'payTx'  => $won ? ($r['claimTx'] ?? null) : (end($r['houseTxs']) ?: null),
                 ];
             }
-            usort($games, fn ($a, $b) => strcmp((string) $b['at'], (string) $a['at']));
             $count = count($games);
             $playerWins = count(array_filter($games, fn ($g) => $g['won']));
             $daily = [];
@@ -87,6 +92,15 @@ class Game extends BaseController
             ];
         });
         return view('stats', ['s' => $stats, 'network' => $this->network()]);
+    }
+
+    /** Id of the tx that spent the game box of a player win (the claim), or null while unclaimed / not in a block. */
+    private function claimTx(array $r): ?string
+    {
+        foreach (array_filter([$r['gameBox'] ?? null, ...array_values((array) ($r['gameBoxIds'] ?? []))]) as $box) {
+            if ($tx = House::node("/blockchain/box/byId/$box")['spentTransactionId'] ?? null) return $tx;
+        }
+        return null;
     }
 
     /** robots.txt: crawl the pages, not the JSON API; absolute sitemap URL from app.baseURL. */
