@@ -292,12 +292,14 @@ class Game extends BaseController
                 && isset($r['txIds'], $r['secret'], $r['side']) && in_array($r['outcome'] ?? 'player', ['player'], true));
             if (! $mine) return ['claims' => []];
 
-            $house = $this->house();
             $claims = [];
             foreach ($mine as $r) {
                 $box = House::gameBoxOf($r);
-                if ($box === null || self::collBytes($box['additionalRegisters']['R4'] ?? '') !== $r['side']) continue;
-                if ($house->status($box['transactionId'])['status'] !== 'confirmed') continue;
+                // in a block FIRST, for every box, won or lost: comparing R4 with the side before that (and doing more
+                // work only for wins) let a player time this endpoint to learn the result while the game tx was still
+                // in the mempool, and try to replace a losing one
+                if ($box === null || House::node('/blockchain/transaction/byId/' . $box['transactionId']) === null) continue;
+                if (self::collBytes($box['additionalRegisters']['R4'] ?? '') !== $r['side']) continue;
                 $claims[] = $this->result($r + ['choice' => $r['side'], 'gameTx' => $box['transactionId']], true, [$box]);
             }
             return ['claims' => $claims];

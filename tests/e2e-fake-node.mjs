@@ -433,6 +433,8 @@ await play(lost, "TAIL");
 rr = await other("/api/reveal", { answerHash: lost.answerHash });
 assert.equal(rr.pending, true);
 assert.equal(rr.secret, undefined, "game tx not in a block yet: no secret");
+// the claims list says nothing about a game still in the mempool, win or loss (no early result to act on)
+assert.equal((await other(`/api/claims?address=${encodeURIComponent(ergo.address)}`)).claims.filter((c) => c.answerHash === lost.answerHash).length, 0, "not listed before its block");
 node.mine();
 assert.equal((await other("/api/reveal", {})).status, 502, "that session has no game of its own");
 assert.equal((await other("/api/reveal", { answerHash: "zz" })).status, 400);
