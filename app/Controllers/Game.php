@@ -2,10 +2,12 @@
 
 namespace App\Controllers;
 
+use App\Libraries\House;
 use CodeIgniter\HTTP\ResponseInterface;
 use ErgoWallet;
 use RuntimeException;
 
+// ErgoWallet statics (isValidAddress, toNano) run before House is first touched, so load it here too
 require_once rtrim(env('ERGO_PHP_DIR', ROOTPATH . '../ergo_php'), '/') . '/php/ErgoWallet.php';
 
 /**
@@ -307,17 +309,17 @@ class Game extends BaseController
 
     private function house(): ErgoWallet
     {
-        return new ErgoWallet(env('ERGO_CLI') ?: throw new RuntimeException('ERGO_CLI is not set'), $this->houseMnemonic(), $this->network(), nodeUrl: env('ERGO_NODE_URL') ?: null);
+        return House::wallet();
     }
 
     private function houseMnemonic(): string
     {
-        return trim((string) env('HOUSE_MNEMONIC'), " \"'") ?: throw new RuntimeException('HOUSE_MNEMONIC is not set');
+        return House::mnemonic();
     }
 
     private function houseAddress(): string
     {
-        return cache()->remember('ergoflip_house_' . hash('sha256', $this->houseMnemonic() . $this->network()), 30 * 86400, fn () => $this->house()->addresses()[0]['address']);
+        return House::address();
     }
 
     /** Value of a serialized Coll[Byte] register ("0e" + length + bytes) as a string. shortcut: 1-byte length only, enough for HEAD/TAIL. */
@@ -328,12 +330,12 @@ class Game extends BaseController
 
     private function network(): string
     {
-        return env('ERGO_NETWORK', 'mainnet');
+        return House::network();
     }
 
     private function maxBet(): int
     {
-        return (int) env('GAME_MAX_BET', 1_000_000_000);
+        return House::maxBet();
     }
 
     private function height(): int

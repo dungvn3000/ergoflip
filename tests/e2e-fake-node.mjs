@@ -53,11 +53,9 @@ node.fund(playerKey.address.ergoTree, 1_000_000_000);
 
 const port = 8089 + Math.floor(Math.random() * 500);
 // variables_order=EGPCS fills $_ENV from these vars, so CI's .env loader does not override them
-const php = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port}`, "-t", "public", "public/index.php"], {
-  cwd: app,
-  env: { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic },
-  stdio: "ignore",
-});
+const appEnv = { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic };
+const php = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port}`, "-t", "public", "public/index.php"], { cwd: app, env: appEnv, stdio: "ignore" });
+const spark = (...args) => new Promise((ok) => execFile("php", ["-d", "variables_order=EGPCS", "spark", ...args], { cwd: app, env: appEnv }, (e, out, err) => ok({ code: e?.code ?? 0, out: out + err })));
 process.on("exit", () => php.kill());
 const base = `http://127.0.0.1:${port}`;
 for (let i = 0; ; i++) { try { await fetch(base); break; } catch { if (i > 50) throw new Error("server did not start"); await new Promise((r) => setTimeout(r, 200)); } }
@@ -121,6 +119,7 @@ for (let i = 0; i < 4; i++) {
     assert.equal(o.unsigned.outputs[0].additionalRegisters.R5, `0e20${round.answerHash}`);
   }
   assert.deepEqual(HEAD.unsigned.inputs.map((x) => x.boxId), TAIL.unsigned.inputs.map((x) => x.boxId), "both versions spend the same boxes");
+  assert.equal(HEAD.unsigned.inputs.length - HEAD.playerIndexes.length, 1, "one house box covers the bet: picked alone");
   assert.equal((await start()).answerHash, round.answerHash, "open offer is reused");
   const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8"));
   // the session (dumped by CI's debug toolbar in development) must never hold the result
@@ -187,5 +186,29 @@ await play(fresh, "TAIL");
 node.mine();
 const last = await reveal();
 assert.equal(last.status, 200, JSON.stringify(last));
-console.log(`bet change cancels the old offer ok (last round ${last.won ? "won" : "lost"})\nall e2e checks passed`);
+console.log(`bet change cancels the old offer ok (last round ${last.won ? "won" : "lost"})`);
+
+// ---- php spark ergoflip:split: equal boxes in one tx, the box of an open offer left alone
+node.mine();
+for (let i = 0; i < 4; i++) node.fund(ErgoAddress.fromBase58(house.address).ergoTree, 1_200_000_000); // funds to split
+const open = await start("0.03");
+const reservedIds = open.offers.HEAD.unsigned.inputs.filter((_, n) => !open.offers.HEAD.playerIndexes.includes(n)).map((i) => i.boxId);
+const before = node.mempool.length;
+let sp = await spark("ergoflip:split", "--size", "1.05", "--max-boxes", "3", "--dry-run");
+assert.match(sp.out, /Would split into 3 boxes of 1\.05 ERG/, sp.out);
+assert.equal(node.mempool.length, before, "dry run sends nothing");
+sp = await spark("ergoflip:split", "--size", "1.05", "--max-boxes", "3");
+assert.equal(sp.code, 0, sp.out);
+assert.match(sp.out, /Split into 3 boxes of 1\.05 ERG.*1 boxes kept for open offers/s, sp.out);
+assert.equal(node.mempool.length, before + 1, "one transaction");
+node.mine();
+const houseBoxes = await unspent(house.address);
+assert.equal(houseBoxes.filter((b) => Number(b.value) === 1_050_000_000).length, 3, "three equal boxes");
+assert.ok(reservedIds.every((id) => houseBoxes.some((b) => b.boxId === id)), "open offer's house box untouched");
+assert.match((await spark("ergoflip:split", "--if-below", "3")).out, /nothing to do/);
+assert.match((await spark("ergoflip:split", "--size", "0.5")).out, /must cover the max bet/);
+await play(open, "HEAD"); // the open offer still works after the split
+node.mine();
+assert.equal((await reveal()).status, 200);
+console.log("ergoflip:split ok\nall e2e checks passed");
 process.exit(0);

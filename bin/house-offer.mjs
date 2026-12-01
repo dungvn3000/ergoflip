@@ -8,6 +8,7 @@
 // shortcut: lives here because the ergo_php CLI has no multi-party signing; move it into the CLI when it gets one.
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
+import { randomInt } from "node:crypto";
 
 const req = createRequire(resolve(process.env.ERGO_PHP_DIR ?? `${import.meta.dirname}/../../ergo_php`, "package.json"));
 const { ErgoHDKey, Prover } = await import(req.resolve("@fleet-sdk/wallet"));
@@ -26,16 +27,27 @@ try {
   const houseTree = key.address.ergoTree;
   const price = BigInt(p.price), fee = BigInt(p.fee);
 
-  // house stake: biggest token-free boxes until they cover the bet with a change that is zero or a valid box
-  // (token-free so no house token can end up in the player's change)
+  // house stake, token-free (no house token may end up in the player's change); change must be zero or a valid box.
+  // One box picked at random among those that cover the bet alone: concurrent players then rarely pick the same box
+  // (offers sharing a box are exclusive: the first one submitted wins). With a split house wallet this spreads games out.
+  const fits = (v) => v >= price && (v === price || v - price >= SAFE_MIN_BOX_VALUE);
+  const free = p.houseBoxes.filter((b) => !b.assets?.length);
+  const single = free.filter((b) => fits(BigInt(b.value)));
   const picked = [];
   let sum = 0n;
-  for (const b of p.houseBoxes.filter((b) => !b.assets?.length).sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1))) {
-    if (sum >= price && (sum === price || sum - price >= SAFE_MIN_BOX_VALUE)) break;
+  if (single.length) {
+    const b = single[randomInt(single.length)];
     picked.push(box(b));
-    sum += BigInt(b.value);
+    sum = BigInt(b.value);
+  } else {
+    // no single box is enough: biggest boxes first until they cover it
+    for (const b of free.sort((a, b) => (BigInt(b.value) > BigInt(a.value) ? 1 : -1))) {
+      if (fits(sum)) break;
+      picked.push(box(b));
+      sum += BigInt(b.value);
+    }
   }
-  if (sum < price || (sum !== price && sum - price < SAFE_MIN_BOX_VALUE)) throw new Error("the house cannot cover this bet right now");
+  if (!fits(sum)) throw new Error("the house cannot cover this bet right now");
 
   const playerPk = ErgoAddress.fromBase58(p.playerAddress).getPublicKeys()[0];
   if (!playerPk) throw new Error("player address must be a regular wallet address (P2PK)");
