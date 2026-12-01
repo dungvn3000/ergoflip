@@ -103,6 +103,12 @@ const noCsrf = await fetch(`${base}/api/start`, { method: "POST", headers: { "Co
 assert.notEqual(noCsrf.status, 200, "POST without CSRF token must fail");
 assert.equal((await call("/api/start", { bet: "0.05", address: "nope" })).status, 400, "bad address");
 assert.equal((await start("0.001")).status, 400, "bet below minimum");
+// malformed JSON types must give a JSON error, never CodeIgniter's debug page (it dumps $_SERVER, incl. HOUSE_MNEMONIC)
+for (const body of [{ bet: "0.05", address: [] }, { bet: [], address: ergo.address }, { bet: { a: 1 }, address: 1 }]) {
+  const r = await call("/api/start", body);
+  assert.equal(r.status, 400, JSON.stringify(r));
+  assert.ok(!r.html && !JSON.stringify(r).includes(house.mnemonic.split(" ")[0] + " " + house.mnemonic.split(" ")[1]), "no debug page, no mnemonic");
+}
 
 const BET = 50_000_000, fee = Number(FEE);
 let expected = 1_000_000_000, wins = 0, gameAddress;

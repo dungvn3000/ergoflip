@@ -90,9 +90,12 @@ class Game extends BaseController
     public function start(): ResponseInterface
     {
         return $this->api(function () {
-            $player = trim((string) $this->request->getJsonVar('address'));
-            if (! ErgoWallet::isValidAddress($player, $this->network())) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
-            $price = (int) ErgoWallet::toNano((string) $this->request->getJsonVar('bet'));
+            // untrusted JSON: anything but a string (an array, a number...) is rejected before any cast
+            $player = $this->request->getJsonVar('address');
+            $bet = $this->request->getJsonVar('bet');
+            if (! is_string($player) || ! ErgoWallet::isValidAddress($player = trim($player), $this->network())) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            if (! is_string($bet)) throw new \InvalidArgumentException('Invalid bet');
+            $price = (int) ErgoWallet::toNano($bet);
             if ($price < self::MIN_BET || $price > $this->maxBet()) {
                 throw new \InvalidArgumentException('Bet must be between ' . ErgoWallet::fromNano(self::MIN_BET) . ' and ' . ErgoWallet::fromNano($this->maxBet()) . ' ERG');
             }
@@ -230,6 +233,11 @@ class Game extends BaseController
         } catch (RuntimeException $e) {
             log_message('error', 'ergoflip: {msg}', ['msg' => $e->getMessage()]);
             return $this->response->setStatusCode(502)->setJSON(['error' => $e->getMessage()]);
+        } catch (\Throwable $e) {
+            // anything else (warnings turned into ErrorException, type errors...) must never reach CodeIgniter's error
+            // page: in development it dumps $_SERVER, which holds HOUSE_MNEMONIC from .env
+            log_message('critical', 'ergoflip {class}: {msg} at {file}:{line}', ['class' => $e::class, 'msg' => $e->getMessage(), 'file' => $e->getFile(), 'line' => $e->getLine()]);
+            return $this->response->setStatusCode(500)->setJSON(['error' => 'Internal error, please try again']);
         }
     }
 
