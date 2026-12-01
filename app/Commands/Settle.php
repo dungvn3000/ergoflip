@@ -17,6 +17,9 @@ use RuntimeException;
  */
 class Settle extends BaseCommand
 {
+    /** Rounds that failed this run (node errors): the others still settle; the exit code tells cron something failed. */
+    private int $failed = 0;
+
     protected $group       = 'ErgoFlip';
     protected $name        = 'ergoflip:settle';
     protected $description = 'Take every house win: the only place the house withdraws (for cron).';
@@ -38,7 +41,7 @@ class Settle extends BaseCommand
             CLI::error($e->getMessage());
             return EXIT_ERROR;
         }
-        return EXIT_SUCCESS;
+        return $this->failed ? EXIT_ERROR : EXIT_SUCCESS;
     }
 
     private function settle(): void
@@ -57,35 +60,41 @@ class Settle extends BaseCommand
         $unspent = House::unspentHouseBoxes(); // once per run: open offers are skipped without a node call
         $settled = $waiting = $open = 0;
         foreach ($todo as $r) {
-            if (House::notPlayed($r, $unspent)) { $open++; continue; }
-            $box = House::gameBoxOf($r); // by the ids its offer txs create: never a crafted box
-            if ($box === null) {
-                if (! isset($r['outcome'])) $this->retire($r);
-                continue; // not played (open or abandoned offer), or already spent
-            }
-            if ($house->status($box['transactionId'])['status'] !== 'confirmed') continue; // wait for a block
-
-            // re-read: the player's reveal may have recorded the outcome since this run started (it never withdraws)
-            $now = House::loadRound($r['answerHash']);
-            if (($now['outcome'] ?? null) === 'player' || ! empty($now['houseTxs'])) continue;
-
-            $choice = House::collBytes($box['additionalRegisters']['R4'] ?? '');
-            $base = ['answerHash' => $r['answerHash'], 'choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId']];
-            if ($choice === $r['side']) {
-                House::saveRound($base + ['outcome' => 'player', 'houseTxs' => []]);
-                CLI::write("{$r['answerHash']}: player won, box {$box['boxId']} waits for the claim");
-                $waiting++;
-                continue;
-            }
             try {
-                $tx = House::withdraw($r, $box);
-                House::saveRound($base + ['outcome' => 'house', 'houseTxs' => [$tx], 'settledBy' => 'cron']);
-                CLI::write("{$r['answerHash']}: house won, took box {$box['boxId']} in tx $tx");
-                $settled++;
-            } catch (RuntimeException $e) {
-                if (House::alreadySpending($e)) continue; // a withdraw of ours is pending already: nothing failed
-                House::saveRound($base + ['outcome' => 'house', 'houseTxs' => []]); // retried on the next run
-                CLI::error("{$r['answerHash']}: withdraw failed, will retry: {$e->getMessage()}");
+                if (House::notPlayed($r, $unspent)) { $open++; continue; }
+                $box = House::gameBoxOf($r); // by the ids its offer txs create: never a crafted box
+                if ($box === null) {
+                    if (! isset($r['outcome'])) $this->retire($r);
+                    continue; // not played (open or abandoned offer), or already spent
+                }
+                if ($house->status($box['transactionId'])['status'] !== 'confirmed') continue; // wait for a block
+
+                // re-read: the player's reveal may have recorded the outcome since this run started (it never withdraws)
+                $now = House::loadRound($r['answerHash']);
+                if (($now['outcome'] ?? null) === 'player' || ! empty($now['houseTxs'])) continue;
+
+                $choice = House::collBytes($box['additionalRegisters']['R4'] ?? '');
+                $base = ['answerHash' => $r['answerHash'], 'choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId']];
+                if ($choice === $r['side']) {
+                    House::saveRound($base + ['outcome' => 'player', 'houseTxs' => []]);
+                    CLI::write("{$r['answerHash']}: player won, box {$box['boxId']} waits for the claim");
+                    $waiting++;
+                    continue;
+                }
+                try {
+                    $tx = House::withdraw($r, $box);
+                    House::saveRound($base + ['outcome' => 'house', 'houseTxs' => [$tx], 'settledBy' => 'cron']);
+                    CLI::write("{$r['answerHash']}: house won, took box {$box['boxId']} in tx $tx");
+                    $settled++;
+                } catch (RuntimeException $e) {
+                    if (House::alreadySpending($e)) continue; // a withdraw of ours is pending already: nothing failed
+                    House::saveRound($base + ['outcome' => 'house', 'houseTxs' => []]); // retried on the next run
+                    CLI::error("{$r['answerHash']}: withdraw failed, will retry: {$e->getMessage()}");
+                }
+            } catch (\Throwable $e) {
+                // one bad round (node error on one box, a damaged file) must not stop the others: logged, retried next run
+                $this->failed++;
+                CLI::error("{$r['answerHash']}: settle skipped this run: {$e->getMessage()}");
             }
         }
         CLI::write("Settled $settled house wins, $waiting player wins waiting for their claim" . ($resent ? ", re-sent $resent dropped withdraws" : '') . " ($open open offers skipped).");
@@ -136,32 +145,38 @@ class Settle extends BaseCommand
         $house = House::wallet();
         $resent = 0;
         foreach ($rounds as $r) {
-            if (($r['outcome'] ?? null) !== 'house' || empty($r['houseTxs']) || isset($r['settledAt']) || ! isset($r['gameBox'], $r['secret'], $r['side'])) continue;
-            $last = end($r['houseTxs']);
-            $status = $house->status($last)['status'];
-            if ($status === 'pending') continue;
-            if ($status === 'confirmed') {
-                House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c')]);
-                continue;
-            }
-            // not_found: dropped. Re-send only if the box is still there and nothing is spending it
-            $box = House::node('/utxo/withPool/byId/' . $r['gameBox']);
-            if ($box === null) {
-                $spender = House::node('/blockchain/box/byId/' . $r['gameBox'])['spentTransactionId'] ?? null;
-                if ($spender !== null) {
-                    House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c'), 'houseTxs' => array_values(array_unique([...$r['houseTxs'], $spender]))]);
-                }
-                continue; // spent (recorded above) or not visible yet
-            }
-            if (House::node('/transactions/unconfirmed/inputs/byBoxId/' . $r['gameBox']) !== null) continue; // a pending tx spends it
             try {
-                $tx = House::withdraw($r, $box);
-                House::saveRound(['answerHash' => $r['answerHash'], 'houseTxs' => [...$r['houseTxs'], $tx]]);
-                CLI::write("{$r['answerHash']}: withdraw {$last} dropped from the mempool, re-sent as $tx");
-                $resent++;
-            } catch (RuntimeException $e) {
-                if (House::alreadySpending($e)) continue;
-                CLI::error("{$r['answerHash']}: re-sending the dropped withdraw failed, will retry: {$e->getMessage()}");
+                if (($r['outcome'] ?? null) !== 'house' || empty($r['houseTxs']) || isset($r['settledAt']) || ! isset($r['gameBox'], $r['secret'], $r['side'])) continue;
+                $last = end($r['houseTxs']);
+                $status = $house->status($last)['status'];
+                if ($status === 'pending') continue;
+                if ($status === 'confirmed') {
+                    House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c')]);
+                    continue;
+                }
+                // not_found: dropped. Re-send only if the box is still there and nothing is spending it
+                $box = House::node('/utxo/withPool/byId/' . $r['gameBox']);
+                if ($box === null) {
+                    $spender = House::node('/blockchain/box/byId/' . $r['gameBox'])['spentTransactionId'] ?? null;
+                    if ($spender !== null) {
+                        House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c'), 'houseTxs' => array_values(array_unique([...$r['houseTxs'], $spender]))]);
+                    }
+                    continue; // spent (recorded above) or not visible yet
+                }
+                if (House::node('/transactions/unconfirmed/inputs/byBoxId/' . $r['gameBox']) !== null) continue; // a pending tx spends it
+                try {
+                    $tx = House::withdraw($r, $box);
+                    House::saveRound(['answerHash' => $r['answerHash'], 'houseTxs' => [...$r['houseTxs'], $tx]]);
+                    CLI::write("{$r['answerHash']}: withdraw {$last} dropped from the mempool, re-sent as $tx");
+                    $resent++;
+                } catch (RuntimeException $e) {
+                    if (House::alreadySpending($e)) continue;
+                    CLI::error("{$r['answerHash']}: re-sending the dropped withdraw failed, will retry: {$e->getMessage()}");
+                }
+            } catch (\Throwable $e) {
+                // one bad round (node error on one box, a damaged file) must not stop the others: logged, retried next run
+                $this->failed++;
+                CLI::error("{$r['answerHash']}: withdraw check skipped this run: {$e->getMessage()}");
             }
         }
         return $resent;

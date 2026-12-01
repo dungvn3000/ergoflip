@@ -7,7 +7,7 @@ import { createRequire, register } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
-import { readFileSync, statSync, rmSync, readdirSync, existsSync, mkdtempSync } from "node:fs";
+import { readFileSync, writeFileSync, statSync, rmSync, readdirSync, existsSync, mkdtempSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { createServer } from "node:net";
@@ -532,6 +532,26 @@ assert.deepEqual(readdirSync(roundsDir).filter((f) => f.includes(".tmp.")), [], 
 for (const f of readdirSync(roundsDir).filter((f) => f.endsWith(".json") && !f.startsWith("."))) {
   assert.ok(JSON.parse(readFileSync(`${roundsDir}/${f}`, "utf8")).answerHash, `${f} is a complete round`);
   assert.equal(statSync(`${roundsDir}/${f}`).mode & 0o777, 0o600, `${f} is owner-only`);
+  assert.ok(statSync(`${roundsDir}/${f}`).size < 4000 && !("offers" in JSON.parse(readFileSync(`${roundsDir}/${f}`, "utf8"))), `${f} stays small: no offer txs, even after reveal and settle`);
+}
+
+// ---- one round the node chokes on does not stop the others from settling
+{
+  const c = await freshClient();
+  const g = await c("/api/start", { bet: "0.02", address: ergo.address });
+  const r0 = JSON.parse(readFileSync(`${roundsDir}/${g.answerHash}.json`, "utf8"));
+  const choice = r0.side === "HEAD" ? "TAIL" : "HEAD"; // a house win for the cron to take
+  await play(g, choice);
+  node.mine();
+  const bad = "0".repeat(63) + "1";
+  writeFileSync(`${roundsDir}/${bad}.json`, JSON.stringify({ answerHash: bad, txIds: { HEAD: "aa".repeat(32) }, secret: "00", side: "HEAD", houseInputIds: ["ff".repeat(32)], gameBoxIds: { HEAD: "not a box id" } }), { mode: 0o600 });
+  const run = await spark("ergoflip:settle");
+  assert.match(run.out, new RegExp(`${bad}: settle skipped this run`), run.out);
+  assert.match(run.out, new RegExp(`${g.answerHash}: house won, took box`), "the good round still settled");
+  assert.notEqual(run.code, 0, "exit code tells cron something failed");
+  rmSync(`${roundsDir}/${bad}.json`); rmSync(`${roundsDir}/${bad}.json.lock`, { force: true });
+  node.mine(); await spark("ergoflip:settle");
+  console.log("a failing round does not block the others ok");
 }
 
 // ---- stats page: settled games counted, no secret leaked

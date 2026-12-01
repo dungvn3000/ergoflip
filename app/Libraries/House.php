@@ -194,7 +194,9 @@ final class House
             $saved = self::loadRound($r['answerHash']) ?? [];
             // withdraw tx ids only accumulate: an empty or stale list never erases one
             if (isset($r['houseTxs'], $saved['houseTxs'])) $r['houseTxs'] = array_values(array_unique([...$saved['houseTxs'], ...$r['houseTxs']]));
-            $r = array_merge($saved, $r);
+            // never the full offer txs (~20 KB, the session copy carries them): settling only needs the ids. Dropping the
+            // key here also slims older files the next time they are written
+            $r = array_diff_key(array_merge($saved, $r), ['offers' => true]);
             $json = json_encode($r + ['savedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
             self::writeAtomically($file, $json); // no offer goes out unless its secret is on disk
         } finally {

@@ -217,7 +217,7 @@ class Game extends BaseController
             ];
             // before the offer leaves the server: the secret must outlive the session. The full offer txs stay out of
             // the file (~20 KB -> ~1 KB): only the session/page need them; settling uses the ids below
-            $this->saveRound(array_diff_key($r, ['offers' => true]));
+            $this->saveRound($r);
             // the session never holds the secret or the side: session dumps (debug toolbar, session files) must not leak the result
             session()->set('round', array_diff_key($r, array_flip(['secret', 'side'])));
             return $this->publicRound($r);
