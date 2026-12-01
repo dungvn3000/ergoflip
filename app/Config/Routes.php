@@ -5,6 +5,7 @@ use CodeIgniter\Router\RouteCollection;
 /** @var RouteCollection $routes */
 $routes->get('/', 'Game::index', ['filter' => 'csrf']);
 $routes->get('how-it-works', 'Game::how');
+$routes->get('stats', 'Game::stats');
 $routes->get('robots.txt', 'Game::robots');
 $routes->get('sitemap.xml', 'Game::sitemap');
 // filters per route (not per group): start has its own, tighter rate limit bucket

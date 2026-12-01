@@ -7,7 +7,7 @@ import { createRequire, register } from "node:module";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
-import { readFileSync, statSync, rmSync } from "node:fs";
+import { readFileSync, statSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 
 const app = resolve(import.meta.dirname, "..");
@@ -75,10 +75,15 @@ async function call(path, body) {
   const text = await r.text();
   try { return { status: r.status, ...JSON.parse(text) }; } catch { return { status: r.status, html: text }; }
 }
-// round files this test makes (fake-node games) are removed on exit, so writable/rounds keeps only real ones
-const testRounds = new Set();
-process.on("exit", () => testRounds.forEach((h) => rmSync(`${app}/writable/rounds/${h}.json`, { force: true })));
-const start = async (bet = "0.05") => { const r = await call("/api/start", { bet, address: ergo.address }); if (r.answerHash) testRounds.add(r.answerHash); return r; };
+// every round file this run creates (fake-node games, whatever the path: start, other clients, cron) is removed on
+// exit, so writable/rounds and the stats page keep only real games
+const roundsDir = `${app}/writable/rounds`;
+const roundsBefore = new Set(existsSync(roundsDir) ? readdirSync(roundsDir) : []);
+process.on("exit", () => {
+  for (const f of existsSync(roundsDir) ? readdirSync(roundsDir) : []) if (!roundsBefore.has(f) && /\.json(\.lock)?$/.test(f)) rmSync(`${roundsDir}/${f}`, { force: true });
+  rmSync(`${app}/writable/cache/ergoflip_stats`, { force: true }); // stats cached while fake games existed
+});
+const start = (bet = "0.05") => call("/api/start", { bet, address: ergo.address });
 const reveal = () => call("/api/reveal", {});
 const complete = (offer) => completeOffer(offer, ergo.signInputs(offer.unsigned, offer.playerIndexes));
 // what the page does on HEAD/TAIL: Nautilus signs the player's inputs of that version, merged with the house proofs
@@ -447,6 +452,19 @@ if (rr.won) {
 assert.equal((await reveal()).status, 200, "the original session gets the same result afterwards");
 assert.equal((await other(`/api/claims?address=nope`)).status, 400);
 console.log(`results without the session ok (${rr.won ? "player won, claimed via the address list" : "house won"})`);
+
+// ---- stats page: settled games counted, no secret leaked
+{
+  rmSync(`${app}/writable/cache/ergoflip_stats`, { force: true });
+  const html = (await call("/stats")).html;
+  assert.match(html, /STATS/);
+  const played = Number(html.match(/Games played<\/div>\s*<div[^>]*>([\d,]+)</)[1].replace(/,/g, ""));
+  assert.ok(played >= 10, `stats count the settled games (${played})`);
+  const secrets = (existsSync(roundsDir) ? readdirSync(roundsDir) : []).filter((f) => f.endsWith(".json"))
+    .map((f) => JSON.parse(readFileSync(`${roundsDir}/${f}`, "utf8")).secret).filter(Boolean);
+  assert.ok(secrets.every((x) => !html.includes(x)), "no round secret on the stats page");
+  console.log(`stats page ok (${played} games)`);
+}
 
 // ---- per-IP rate limit: a second server with start limited to 3 per minute
 const port2 = port + 1;

@@ -46,6 +46,49 @@ class Game extends BaseController
         return view('game');
     }
 
+    /** Public game stats from the saved rounds (settled games only, no secrets). Cached for a minute. */
+    public function stats(): string
+    {
+        $stats = cache()->remember('ergoflip_stats', 60, function () {
+            $games = [];
+            foreach (House::rounds() as $r) {
+                if (! in_array($r['outcome'] ?? null, ['player', 'house'], true) || ! isset($r['side'], $r['price'])) continue;
+                $won = $r['outcome'] === 'player';
+                $games[] = [
+                    'at'     => $r['savedAt'] ?? null,
+                    'player' => $r['player'] ?? '',
+                    'bet'    => (int) $r['price'],
+                    'coin'   => $r['side'],
+                    // old rounds have no choice saved: it follows from the outcome (two sides only)
+                    'choice' => $r['choice'] ?? ($won ? $r['side'] : ($r['side'] === 'HEAD' ? 'TAIL' : 'HEAD')),
+                    'won'    => $won,
+                    'gameTx' => $r['gameTx'] ?? null,
+                    'payTx'  => $won ? null : (end($r['houseTxs']) ?: null),
+                ];
+            }
+            usort($games, fn ($a, $b) => strcmp((string) $b['at'], (string) $a['at']));
+            $count = count($games);
+            $playerWins = count(array_filter($games, fn ($g) => $g['won']));
+            $daily = [];
+            for ($d = 13; $d >= 0; $d--) $daily[gmdate('Y-m-d', strtotime("-$d days"))] = 0;
+            foreach ($games as $g) if (isset($daily[substr((string) $g['at'], 0, 10)])) $daily[substr($g['at'], 0, 10)]++;
+            return [
+                'games'      => $count,
+                'playerWins' => $playerWins,
+                'wagered'    => array_sum(array_column($games, 'bet')),
+                'players'    => count(array_unique(array_column($games, 'player'))),
+                // house view: a win nets the bet minus the withdraw fee (taken from the pot), a loss costs the bet
+                'houseNet'   => array_sum(array_map(fn ($g) => $g['won'] ? -$g['bet'] : $g['bet'] - self::FEE, $games)),
+                'coin'       => ['HEAD' => count(array_filter($games, fn ($g) => $g['coin'] === 'HEAD')), 'TAIL' => count(array_filter($games, fn ($g) => $g['coin'] === 'TAIL'))],
+                'biggestWin' => max([0, ...array_map(fn ($g) => $g['won'] ? 2 * $g['bet'] - self::FEE : 0, $games)]),
+                'daily'      => $daily,
+                'recent'     => array_slice($games, 0, 20),
+                'updated'    => gmdate('c'),
+            ];
+        });
+        return view('stats', ['s' => $stats, 'network' => $this->network()]);
+    }
+
     /** robots.txt: crawl the pages, not the JSON API; absolute sitemap URL from app.baseURL. */
     public function robots(): ResponseInterface
     {
@@ -54,7 +97,7 @@ class Game extends BaseController
 
     public function sitemap(): ResponseInterface
     {
-        $pages = ['' => 'game', 'how-it-works' => 'how']; // path => view, lastmod = when the view last changed
+        $pages = ['' => 'game', 'how-it-works' => 'how', 'stats' => 'stats']; // path => view, lastmod = when the view last changed
         $xml = '<?xml version="1.0" encoding="UTF-8"?>' . "\n" . '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' . "\n";
         foreach ($pages as $path => $view) {
             $xml .= '  <url><loc>' . esc(site_url($path)) . '</loc><lastmod>' . date('Y-m-d', filemtime(APPPATH . "Views/$view.php")) . "</lastmod></url>\n";

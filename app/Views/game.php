@@ -40,6 +40,7 @@
         </h1>
         <div class="flex flex-wrap items-center gap-3">
             <a class="pixel-btn btn btn-sm bg-base-100" href="<?= site_url('how-it-works') ?>"><?= icon('info-circle', 'w-4 h-4') ?> HOW IT WORKS</a>
+            <a class="pixel-btn btn btn-sm bg-base-100" href="<?= site_url('stats') ?>"><?= icon('chart-bar', 'w-4 h-4') ?> STATS</a>
             <button class="pixel-btn btn btn-sm bg-base-100" @click="$refs.contract.showModal()"><?= icon('file-code', 'w-4 h-4') ?> CONTRACT</button>
             <button class="pixel-btn btn btn-sm btn-square bg-base-100" @click="toggleMute()" :aria-label="muted ? 'Sound on' : 'Sound off'" :title="muted ? 'Sound on' : 'Sound off'" ><span x-show="!muted"><?= icon('volume') ?></span><span x-show="muted"><?= icon('volume-off') ?></span></button>
             <span class="font-pixel text-[0.6rem] px-2 py-1 border-2 border-base-content uppercase" x-text="s.network || '…'"></span>

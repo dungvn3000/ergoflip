@@ -34,3 +34,16 @@ body::after { content: ""; position: fixed; inset: 0; pointer-events: none; back
 }
 .blink { animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
+
+/* stats page charts */
+/* chart colors validated against the retro surface (dataviz validator): HEAD gold, TAIL teal */
+.c-head { background: #a06a10; }
+.c-tail { background: #0f80a0; }
+.bar { position: relative; flex: 1; display: flex; flex-direction: column; justify-content: flex-end; height: 100%; }
+.bar > i { display: block; background: #a06a10; border-radius: 4px 4px 0 0; min-height: 0; }
+.bar .tip { display: none; position: absolute; bottom: calc(100% + 6px); left: 50%; transform: translateX(-50%); white-space: nowrap; z-index: 10; }
+.bar:hover .tip, .bar:focus .tip { display: block; }
+/* tooltips of the edge bars open inwards, never past the card */
+.bar:nth-child(-n+3) .tip { left: 0; transform: none; }
+.bar:nth-last-child(-n+3) .tip { left: auto; right: 0; transform: none; }
+.bar:hover > i, .bar:focus > i { outline: 2px solid var(--color-base-content); }
