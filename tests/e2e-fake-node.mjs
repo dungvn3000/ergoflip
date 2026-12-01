@@ -127,6 +127,14 @@ const noCsrf = await fetch(`${base}/api/start`, { method: "POST", headers: { "Co
 assert.notEqual(noCsrf.status, 200, "POST without CSRF token must fail");
 assert.equal((await call("/api/start", { bet: "0.05", address: "nope" })).status, 400, "bad address");
 assert.equal((await start("0.001")).status, 400, "bet below minimum");
+// an over-long "address" is refused at once (base58 decoding of 50 KB would hold a PHP worker for tens of seconds)
+{
+  const t0 = Date.now();
+  const long = "9".repeat(50_000);
+  assert.equal((await call("/api/start", { bet: "0.05", address: long })).status, 400);
+  assert.equal((await call(`/api/claims?address=${"9".repeat(6000)}`)).status, 400);
+  assert.ok(Date.now() - t0 < 2000, `refused quickly (${Date.now() - t0} ms)`);
+}
 // malformed JSON types must give a JSON error, never CodeIgniter's debug page (it dumps $_SERVER, incl. HOUSE_MNEMONIC)
 for (const body of [{ bet: "0.05", address: [] }, { bet: [], address: ergo.address }, { bet: { a: 1 }, address: 1 }]) {
   const r = await call("/api/start", body);

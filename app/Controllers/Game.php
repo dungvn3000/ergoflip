@@ -151,7 +151,7 @@ class Game extends BaseController
             // untrusted JSON: anything but a string (an array, a number...) is rejected before any cast
             $player = $this->request->getJsonVar('address');
             $bet = $this->request->getJsonVar('bet');
-            if (! is_string($player) || ! ErgoWallet::isValidAddress($player = trim($player), $this->network())) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            if (! $this->isPlayerAddress($player = is_string($player) ? trim($player) : $player)) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
             if (! is_string($bet)) throw new \InvalidArgumentException('Invalid bet');
             $price = (int) ErgoWallet::toNano($bet);
             if ($price < self::MIN_BET || $price > $this->maxBet()) {
@@ -279,6 +279,15 @@ class Game extends BaseController
     }
 
     /**
+     * A plausible player (P2PK) address for this network. Length first: base58 decoding is quadratic, so a 50 KB
+     * "address" would hold a PHP worker for tens of seconds; P2PK addresses are 51 characters.
+     */
+    private function isPlayerAddress(mixed $address): bool
+    {
+        return is_string($address) && strlen($address) <= 64 && ErgoWallet::isValidAddress($address, $this->network());
+    }
+
+    /**
      * Unclaimed wins of an address: every saved round of that player whose game box is in a block, unspent, and won
      * by the player, with its secret. Lets the player claim from any device, whatever happened to the session or
      * the browser storage. Safe to reveal: only the player's key (R7) can spend those boxes.
@@ -287,7 +296,7 @@ class Game extends BaseController
     {
         return $this->api(function () {
             $address = $this->request->getGet('address');
-            if (! is_string($address) || ! ErgoWallet::isValidAddress($address, $this->network())) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            if (! $this->isPlayerAddress($address)) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
             $mine = array_filter(House::rounds(), fn ($r) => ($r['player'] ?? null) === $address
                 && isset($r['txIds'], $r['secret'], $r['side']) && in_array($r['outcome'] ?? 'player', ['player'], true));
             if (! $mine) return ['claims' => []];
