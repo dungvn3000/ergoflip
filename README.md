@@ -44,6 +44,44 @@ The contract has **no timeout**: an unclaimed box eventually goes to Ergo's stor
 
 Constants: `head = "HEAD"`, `tail = "TAIL"` (UTF-8, `Coll[Byte]`). Source of truth: `Game::GAME_SCRIPT` in `app/Controllers/Game.php`.
 
+## Ergo (eUTXO) vs Ethereum (accounts)
+
+How the contract model changes a game like this one. Security has two layers, the contract and the network, and
+each chain wins one of them.
+
+**Contract level: eUTXO is safer by design.**
+
+| Risk | Ethereum (accounts) | Ergo (eUTXO) |
+|---|---|---|
+| Reentrancy (The DAO and many hacks since) | Contracts call each other mid-execution, so a callee can re-enter before state is updated | Not possible: a script only answers "may this box be spent?", and a box is spent exactly once |
+| Unlimited token approvals | `approve()` leaves a standing allowance; a hacked contract drains wallets | Tokens sit in the owner's boxes; spending them needs the owner's signature on that exact tx |
+| Knowing the outcome | Known only when the tx executes; state can change after signing; a failed tx still costs gas | Known in advance: inputs and outputs are fixed when signed, so the tx is valid as shown or rejected at no cost |
+| Front-running / MEV | Others insert txs before or around yours to change your result | Much harder: a tx spends the boxes it names, and nobody can slip in to change what it does |
+| Shared mutable state | One contract holds everyone's state; one bug hits all users | State lives in individual boxes; checking a box means reading that box's script |
+
+In ErgoFlip this means:
+- **One box, one rule.** Both stakes sit in one box. Only the matching side's key can spend it, and only after
+  the secret is revealed. There is no balance table to corrupt and no withdraw function to re-enter.
+- **The house signs first.** The house signs its inputs for both versions before the player picks, so it cannot
+  back out of a game it is about to lose. Its signature covers every output, so the player cannot change the amounts.
+- **The player sees exactly what they sign.** `checkOffer` runs before Nautilus opens.
+- **Ids are known in advance.** Game boxes are looked up by ids computed before the tx is sent, so a box someone
+  crafts at the contract address is ignored.
+- **Storage rent instead of a timeout.** The contract needs no expiry path.
+
+**Network level: Ethereum is stronger.**
+- **Cost of a 51% attack:** proof of stake worth tens of billions of USD, against Ergo's much smaller proof-of-work
+  hash power. Rewriting a few Ergo blocks is far cheaper. The reveal waits for 1 block, which is fine for small bets.
+  A reorg after the reveal would let the loser broadcast the other pre-signed version, so **wait more blocks as the
+  max bet grows**.
+- **Battle-testing:** Ethereum has far more audits, verification tools and years of real attacks behind its stack.
+- **Infrastructure:** fewer public Ergo nodes, so run your own (the server trusts the node it queries).
+
+**Cost of eUTXO:**
+- **Box contention:** a box is spent once, so concurrent offers on the same house box conflict. Hence
+  `ergoflip:split` and random box picking.
+- **Shared-state dApps** (AMMs, lending) are harder to design.
+
 ## Stack
 
 - [CodeIgniter 4](https://codeigniter.com) (PHP 8.5+), Tailwind CSS + [daisyUI](https://daisyui.com) (retro theme), [Alpine.js](https://alpinejs.dev)
