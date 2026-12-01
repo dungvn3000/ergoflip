@@ -6,7 +6,8 @@
     "build": "npm run build:css && npm run build:js && npm run build:fonts",
     "build:css": "tailwindcss -i resources/css/app.css -o public/css/app.css --minify",
     "build:js": "esbuild resources/js/alpine.js resources/js/fleet-core.js resources/js/fleet-serializer.js --bundle --format=esm --minify --outdir=public/js/vendor",
-    "build:fonts": "node resources/copy-fonts.mjs"
+    "build:fonts": "node resources/copy-fonts.mjs",
+    "check:assets": "npm run build && git diff --exit-code -- public/css public/js/vendor public/fonts"
   },
   "devDependencies": {
     "@fontsource/press-start-2p": "5.3.0",

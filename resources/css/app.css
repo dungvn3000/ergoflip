@@ -1,7 +1,9 @@
 /* Built by `npm run build:css` into public/css/app.css (committed). Sources: the views and page JS below. */
-@import "tailwindcss";
+/* source(none): no project-wide auto-detection (it also read the vendor bundles, whose strings like "modal" or
+   "diff" pulled in daisyUI classes and made the output depend on what else was on disk). Only our own sources: */
+@import "tailwindcss" source(none);
 @source "../../app/Views";
-@source "../../public/js";
+@source "../../public/js/*.js";
 @plugin "daisyui" {
   themes: retro --default;
 }

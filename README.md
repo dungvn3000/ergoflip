@@ -202,7 +202,7 @@ node tests/e2e-fake-node.mjs
 - [ ] `writable/rounds/` backed up: a lost secret locks its game box for good
 - [ ] House wallet split into boxes (`php spark ergoflip:split`) and both cron entries installed (`ergoflip:settle`, `ergoflip:split --if-below`)
 - [ ] Use the compiled `ergo-wallet` binary
-- [ ] `npm run build` after any view/CSS change (built assets are committed; no CDN is used)
+- [ ] `npm run check:assets` passes: the committed CSS/JS/fonts match their sources (run `npm run build` after any view/CSS change)
 
 ## Author
 
