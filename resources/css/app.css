@@ -24,8 +24,13 @@ body { font-family: "VT323", monospace; font-size: 1.25rem; image-rendering: pix
 body::after { content: ""; position: fixed; inset: 0; pointer-events: none; background: repeating-linear-gradient(to bottom, transparent 0 2px, rgb(0 0 0 / .035) 2px 4px); }
 .coin { width: 192px; height: 192px; /* 6 x the 32px sprite: even pixels */ transform-style: preserve-3d; transition: transform 1.6s cubic-bezier(.3,1.6,.5,1); }
 .coin > div { position: absolute; inset: 0; backface-visibility: hidden; }
-.coin .tail { transform: rotateY(180deg); }
-.spinning { animation: spin .5s steps(8) infinite; } /* stepped spin: sprite-like */
-@keyframes spin { to { transform: rotateY(360deg); } }
+.coin .tail { transform: rotateY(180deg); } /* flips around the vertical axis: the back face is mirrored back upright */
+/* waiting: tossed coin, flipping around its vertical axis while it rises and falls; stepped for a sprite-like look */
+.spinning { animation: toss 1.2s steps(24) infinite; }
+@keyframes toss {
+  0%   { transform: translateY(0) rotateY(0deg); }
+  50%  { transform: translateY(-56px) rotateY(540deg); }
+  100% { transform: translateY(0) rotateY(1080deg); }
+}
 .blink { animation: blink 1s steps(1) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
