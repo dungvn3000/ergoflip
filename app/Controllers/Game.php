@@ -366,12 +366,19 @@ class Game extends BaseController
     /**
      * The session's round. Dropped: one from the old two-box version (no txIds), and an offer stored as arrays
      * (its empty maps became [], which Nautilus rejects); neither was signed by the player, so nothing is lost.
+     * Also dropped: a round whose file is gone (deleted or lost): without its secret it can never be revealed, and
+     * keeping it would block new games ("waiting for the result") until the session expires.
      */
     private function round(): ?array
     {
         $r = session('round');
         if ($r && (! isset($r['txIds']) || is_array($r['offers']))) {
             log_message('warning', 'ergoflip: dropped outdated round {hash}', ['hash' => $r['answerHash'] ?? '?']);
+            session()->remove(['round', 'stale']);
+            return null;
+        }
+        if ($r && House::loadRound((string) $r['answerHash']) === null) {
+            log_message('error', 'ergoflip: round file missing for {hash}, dropped from the session', ['hash' => $r['answerHash']]);
             session()->remove(['round', 'stale']);
             return null;
         }

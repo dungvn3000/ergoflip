@@ -169,8 +169,8 @@ class Settle extends BaseCommand
 
     /**
      * Operator mails: one digest of the games settled since the last run (each round marked notifiedAt once its mail
-     * went out, so a failed send is retried and nothing is sent twice), and a low-funds alert when no house box can
-     * take a max bet (repeated at most every 6 hours while it lasts). The first run with notifications on only marks
+     * went out, so a failed send is retried and nothing is sent twice), and a low-funds alert when the token-free house
+     * boxes together cannot take a max bet (repeated at most every 6 hours while it lasts). The first run with notifications on only marks
      * past games as notified.
      */
     private function notify(): void
@@ -203,17 +203,21 @@ class Settle extends BaseCommand
             }
         }
 
-        // low funds: no box can take a max bet any more
+        // low funds: the token-free house boxes together cannot take a max bet any more (offers combine boxes when no
+        // single one covers it, so only then are bets refused). Boxes too small for a max bet alone only need a split:
+        // a line in the cron output, no mail.
         $address = House::address();
         $boxes = House::wallet()->boxes($address);
-        $ready = count(array_filter($boxes, [House::class, 'coversMaxBet']));
-        if ($ready > 0) {
+        $total = array_sum(array_map(fn ($b) => (int) $b['value'], $boxes));
+        $free = array_sum(array_map(fn ($b) => empty($b['assets']) ? (int) $b['value'] : 0, $boxes));
+        $max = House::maxBet();
+        if ($free === $max || $free - $max >= House::MIN_BOX) {
             unset($state['lowFundsAt']);
+            if (! array_filter($boxes, [House::class, 'coversMaxBet'])) CLI::write('No single house box covers a max bet: run php spark ergoflip:split');
         } elseif (time() - (int) ($state['lowFundsAt'] ?? 0) >= 6 * 3600) {
-            $total = array_sum(array_map(fn ($b) => (int) $b['value'], $boxes));
             $sent = Notifier::send('ErgoFlip: house funds low', sprintf(
-                "No house box can take a max bet of %s ERG any more.\nHouse balance: %s ERG in %d boxes.\n\nFund the house: %s\nThen split it: php spark ergoflip:split\n%s",
-                ErgoWallet::fromNano((string) House::maxBet()), ErgoWallet::fromNano((string) $total), count($boxes), $address, Notifier::explorer('addresses', $address)));
+                "The house cannot take a max bet of %s ERG any more.\nHouse balance: %s ERG in %d boxes.\n\nFund the house: %s\nThen split it: php spark ergoflip:split\n%s",
+                ErgoWallet::fromNano((string) $max), ErgoWallet::fromNano((string) $total), count($boxes), $address, Notifier::explorer('addresses', $address)));
             if ($sent) {
                 $state['lowFundsAt'] = time();
                 CLI::write('Mailed the low funds alert.');

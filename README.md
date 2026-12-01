@@ -130,7 +130,8 @@ root, and the web app then fails to read or write them (`/api/start`, reveal). I
 
 With `NOTIFY_EMAIL` set in `.env`, the settle cron mails the operator: one digest per run of the games settled since
 the last run (player or house win, pick, coin, bet, game tx; each game mailed once), and a "house funds low" alert when
-no house box can take a max bet (at most every 6 hours while it lasts). SMTP comes from CodeIgniter's `email.*`
+the house cannot take a max bet even by combining its boxes (at most every 6 hours while it lasts; boxes only too
+small to take one alone just print a split hint in the cron output). SMTP comes from CodeIgniter's `email.*`
 settings (see `env`; for Gmail use an App Password). A failed send is retried on the next run. The first run with mails
 on only marks past games as notified.
 

@@ -560,6 +560,14 @@ for (const f of readdirSync(roundsDir).filter((f) => f.endsWith(".json") && !f.s
   assert.match(low.out, /Mailed the low funds alert/, low.out);
   assert.match(readFileSync(outbox, "utf8"), /Subject: ErgoFlip: house funds low[\s\S]*Fund the house: 9/);
   assert.doesNotMatch((await sparkWith({ GAME_MAX_BET: "1000000000000" }, "ergoflip:settle")).out, /low funds alert/, "not repeated within 6 hours");
+  // boxes too small for a max bet alone but enough together: bets still go through (combined), so no mail, a hint only
+  const free = (await unspent(house.address)).filter((b) => !b.assets?.length).map((b) => BigInt(b.value)).sort((x, y) => (y > x ? 1 : -1));
+  assert.ok(free.length >= 2, "test needs 2 house boxes");
+  const between = String(free[0] + 1_000_000n); // more than the biggest box, well under the total
+  const mailsBefore = readFileSync(outbox, "utf8").length;
+  const split = await sparkWith({ GAME_MAX_BET: between }, "ergoflip:settle");
+  assert.match(split.out, /No single house box covers a max bet/, split.out);
+  assert.equal(readFileSync(outbox, "utf8").length, mailsBefore, "no low funds mail while boxes together cover it");
   console.log(`operator mails ok (${digests.length} digests, ${games.length} games, low funds alert)`);
 }
 
@@ -605,6 +613,19 @@ console.log("rate limit ok");
   const o = await offerWith([mid2]);
   assert.deepEqual(o.offers.HEAD.unsigned.inputs.map((i) => i.boxId), o.offers.TAIL.unsigned.inputs.map((i) => i.boxId), "both versions spend the same boxes");
   console.log("player boxes picked sparingly ok");
+}
+
+// ---- a session whose round file is gone (deleted, lost) is dropped instead of blocking new games
+{
+  const c = await freshClient();
+  const g = await c("/api/start", { bet: "0.02", address: ergo.address });
+  await play(g, "HEAD"); // on chain: without the fix, start would answer "waiting for the result" until the session expires
+  node.mine();
+  rmSync(`${roundsDir}/${g.answerHash}.json`);
+  assert.equal((await c("/api/reveal", {})).error, "No open game", "the lost round is dropped: a definite answer, the page stops");
+  const again = await c("/api/start", { bet: "0.02", address: ergo.address });
+  assert.ok(again.answerHash && again.answerHash !== g.answerHash, `a new game starts: ${JSON.stringify(again)}`);
+  console.log("lost round file dropped from the session ok");
 }
 
 // ---- an internal failure (here: the wallet CLI missing) is logged, never shown: no paths, no stderr
