@@ -76,6 +76,13 @@ final class House
         return self::node("/blockchain/box/unspent/byAddress?offset=0&limit=$limit&sortDirection=desc&includeUnconfirmed=true&excludeMempoolSpent=true", json_encode($address)) ?? [];
     }
 
+    /** Whether one box can pay a max bet alone with a valid change (0 or at least MIN_BOX), tokens left alone. */
+    public static function coversMaxBet(array $box): bool
+    {
+        $v = (int) $box['value'];
+        return empty($box['assets']) && ($v === self::maxBet() || $v - self::maxBet() >= self::MIN_BOX);
+    }
+
     /** The box if it exists and nothing spends it, not even a pending tx (confirmed, or created in the mempool). */
     public static function unspentBox(string $boxId): ?array
     {

@@ -3,6 +3,8 @@
 namespace App\Commands;
 
 use App\Libraries\House;
+use App\Libraries\Notifier;
+use ErgoWallet;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
 use RuntimeException;
@@ -31,6 +33,7 @@ class Settle extends BaseCommand
         }
         try {
             $this->settle();
+            if (Notifier::enabled()) $this->notify();
         } catch (RuntimeException $e) {
             CLI::error($e->getMessage());
             return EXIT_ERROR;
@@ -140,5 +143,60 @@ class Settle extends BaseCommand
             }
         }
         return $resent;
+    }
+
+    /**
+     * Operator mails: one digest of the games settled since the last run (each round marked notifiedAt once its mail
+     * went out, so a failed send is retried and nothing is sent twice), and a low-funds alert when no house box can
+     * take a max bet (repeated at most every 6 hours while it lasts). The first run with notifications on only marks
+     * past games as notified.
+     */
+    private function notify(): void
+    {
+        $stateFile = WRITEPATH . 'rounds/.notify.json';
+        $state = is_file($stateFile) ? (json_decode((string) file_get_contents($stateFile), true) ?: []) : [];
+        $settled = array_filter(House::rounds(), fn ($r) => in_array($r['outcome'] ?? null, ['player', 'house'], true) && ! isset($r['notifiedAt']));
+
+        if (! isset($state['since'])) {
+            foreach ($settled as $r) House::saveRound(['answerHash' => $r['answerHash'], 'notifiedAt' => date('c')]);
+            $state['since'] = date('c');
+            CLI::write('Notifications on: ' . count($settled) . ' past games marked as already notified.');
+        } elseif ($settled) {
+            usort($settled, fn ($a, $b) => strcmp((string) ($a['savedAt'] ?? ''), (string) ($b['savedAt'] ?? '')));
+            $playerWins = count(array_filter($settled, fn ($r) => $r['outcome'] === 'player'));
+            // house view: a win nets bet - withdraw fee, a loss costs the bet
+            $net = array_sum(array_map(fn ($r) => $r['outcome'] === 'player' ? -(int) $r['price'] : (int) $r['price'] - House::FEE, $settled));
+            $lines = array_map(function ($r) {
+                $won = $r['outcome'] === 'player';
+                $pick = $r['choice'] ?? ($won ? $r['side'] : ($r['side'] === 'HEAD' ? 'TAIL' : 'HEAD'));
+                return sprintf("%s  %s ERG  pick %s / coin %s  player %s\n    game %s",
+                    $won ? 'PLAYER WON' : 'HOUSE WON ', ErgoWallet::fromNano((string) $r['price']), $pick, $r['side'], $r['player'] ?? '?',
+                    isset($r['gameTx']) ? Notifier::explorer('transactions', $r['gameTx']) : '-');
+            }, $settled);
+            $subject = sprintf('ErgoFlip: %d game%s settled (player won %d, house won %d, house %s%s ERG)', count($settled), count($settled) === 1 ? '' : 's',
+                $playerWins, count($settled) - $playerWins, $net >= 0 ? '+' : '-', ErgoWallet::fromNano((string) abs($net)));
+            if (Notifier::send($subject, implode("\n\n", $lines) . "\n\nStats: " . site_url('stats'))) {
+                foreach ($settled as $r) House::saveRound(['answerHash' => $r['answerHash'], 'notifiedAt' => date('c')]);
+                CLI::write('Mailed ' . count($settled) . ' settled games.');
+            }
+        }
+
+        // low funds: no box can take a max bet any more
+        $address = House::address();
+        $boxes = House::wallet()->boxes($address);
+        $ready = count(array_filter($boxes, [House::class, 'coversMaxBet']));
+        if ($ready > 0) {
+            unset($state['lowFundsAt']);
+        } elseif (time() - (int) ($state['lowFundsAt'] ?? 0) >= 6 * 3600) {
+            $total = array_sum(array_map(fn ($b) => (int) $b['value'], $boxes));
+            $sent = Notifier::send('ErgoFlip: house funds low', sprintf(
+                "No house box can take a max bet of %s ERG any more.\nHouse balance: %s ERG in %d boxes.\n\nFund the house: %s\nThen split it: php spark ergoflip:split\n%s",
+                ErgoWallet::fromNano((string) House::maxBet()), ErgoWallet::fromNano((string) $total), count($boxes), $address, Notifier::explorer('addresses', $address)));
+            if ($sent) {
+                $state['lowFundsAt'] = time();
+                CLI::write('Mailed the low funds alert.');
+            }
+        }
+        file_put_contents($stateFile, json_encode($state, JSON_PRETTY_PRINT), LOCK_EX);
     }
 }

@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import assert from "node:assert/strict";
 import { readFileSync, statSync, rmSync, readdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 
 const app = resolve(import.meta.dirname, "..");
 const ergoPhp = resolve(process.env.ERGO_PHP_DIR ?? `${app}/../ergo_php`);
@@ -55,9 +56,13 @@ node.fund(playerKey.address.ergoTree, 1_000_000_000);
 const port = 8089 + Math.floor(Math.random() * 500);
 // variables_order=EGPCS fills $_ENV from these vars, so CI's .env loader does not override them
 // rate limits off for the long run; checked on their own at the end
-const appEnv = { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic, THROTTLE_START_PER_MIN: "0", THROTTLE_API_PER_MIN: "0" };
+// operator mails go to a temp file (NOTIFY_OUTBOX), never through SMTP
+const outbox = `${tmpdir()}/ergoflip-outbox-${process.pid}.txt`;
+process.on("exit", () => rmSync(outbox, { force: true }));
+const appEnv = { ...process.env, CI_ENVIRONMENT: "development", ERGO_PHP_DIR: ergoPhp, ERGO_CLI: cli, ERGO_NETWORK: "mainnet", ERGO_NODE_URL: node.url, HOUSE_MNEMONIC: house.mnemonic, THROTTLE_START_PER_MIN: "0", THROTTLE_API_PER_MIN: "0", NOTIFY_EMAIL: "operator@example.invalid", NOTIFY_OUTBOX: outbox };
 const php = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port}`, "-t", "public", "public/index.php"], { cwd: app, env: appEnv, stdio: "ignore" });
-const spark = (...args) => new Promise((ok) => execFile("php", ["-d", "variables_order=EGPCS", "spark", ...args], { cwd: app, env: appEnv }, (e, out, err) => ok({ code: e?.code ?? 0, out: out + err })));
+const sparkWith = (extra, ...args) => new Promise((ok) => execFile("php", ["-d", "variables_order=EGPCS", "spark", ...args], { cwd: app, env: { ...appEnv, ...extra } }, (e, out, err) => ok({ code: e?.code ?? 0, out: out + err })));
+const spark = (...args) => sparkWith({}, ...args);
 process.on("exit", () => php.kill());
 const base = `http://127.0.0.1:${port}`;
 for (let i = 0; ; i++) { try { await fetch(base); break; } catch { if (i > 50) throw new Error("server did not start"); await new Promise((r) => setTimeout(r, 200)); } }
@@ -464,6 +469,22 @@ console.log(`results without the session ok (${rr.won ? "player won, claimed via
     .map((f) => JSON.parse(readFileSync(`${roundsDir}/${f}`, "utf8")).secret).filter(Boolean);
   assert.ok(secrets.every((x) => !html.includes(x)), "no round secret on the stats page");
   console.log(`stats page ok (${played} games)`);
+}
+
+// ---- operator mails: settled games in digests, each once; low house funds alert, not repeated within 6 h
+{
+  const mails = existsSync(outbox) ? readFileSync(outbox, "utf8").split("\n---\n").filter((m) => m.trim()) : [];
+  const digests = mails.filter((m) => /Subject: ErgoFlip: \d+ games? settled/.test(m));
+  assert.ok(digests.length >= 1, `settled games were mailed (${mails.length} mails)`);
+  assert.ok(mails.every((m) => m.startsWith("To: operator@example.invalid")));
+  const games = digests.flatMap((m) => [...m.matchAll(/game https:\/\/ergexplorer\.com\/transactions\/([0-9a-f]{64})/g)].map((x) => x[1]));
+  assert.ok(games.length >= 1 && new Set(games).size === games.length, "each game mailed exactly once");
+  assert.match(digests.join(), /(PLAYER WON|HOUSE WON) +0\.0\d+ ERG +pick (HEAD|TAIL) \/ coin (HEAD|TAIL)/);
+  const low = await sparkWith({ GAME_MAX_BET: "1000000000000" }, "ergoflip:settle"); // no box covers 1000 ERG
+  assert.match(low.out, /Mailed the low funds alert/, low.out);
+  assert.match(readFileSync(outbox, "utf8"), /Subject: ErgoFlip: house funds low[\s\S]*Fund the house: 9/);
+  assert.doesNotMatch((await sparkWith({ GAME_MAX_BET: "1000000000000" }, "ergoflip:settle")).out, /low funds alert/, "not repeated within 6 hours");
+  console.log(`operator mails ok (${digests.length} digests, ${games.length} games, low funds alert)`);
 }
 
 // ---- per-IP rate limit: a second server with start limited to 3 per minute

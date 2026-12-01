@@ -120,6 +120,14 @@ house never collects its wins.
 */5 * * * * cd /path/to/ergoflip && php spark ergoflip:settle >> writable/logs/settle.log 2>&1
 ```
 
+### Operator mails
+
+With `NOTIFY_EMAIL` set in `.env`, the settle cron mails the operator: one digest per run of the games settled since
+the last run (player or house win, pick, coin, bet, game tx; each game mailed once), and a "house funds low" alert when
+no house box can take a max bet (at most every 6 hours while it lasts). SMTP comes from CodeIgniter's `email.*`
+settings (see `env`; for Gmail use an App Password). A failed send is retried on the next run. The first run with mails
+on only marks past games as notified.
+
 ## House wallet: split into boxes
 
 Each game spends one house box, picked at random among the boxes that cover the bet. With a single big box, concurrent
@@ -169,6 +177,7 @@ node tests/e2e-fake-node.mjs
 | `app/Libraries/House.php` | House wallet and settings from `.env` (shared by the controller and commands) |
 | `app/Commands/SplitHouse.php` | `php spark ergoflip:split`: split the house wallet into equal boxes |
 | `app/Commands/HouseInfo.php` | `php spark ergoflip:house`: house address, balance and boxes |
+| `app/Libraries/Notifier.php` | Operator mails (SMTP, or `NOTIFY_OUTBOX` file in development) |
 | `app/Commands/Settle.php` | `php spark ergoflip:settle`: takes every house win (the only withdrawer) |
 | `app/Filters/Throttle.php` | Per-IP rate limit on the API (`throttle:start`, `throttle:api`) |
 | `app/Views/game.php` | Game page (Alpine app: Nautilus, offers, reveal polling, claim) |

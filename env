@@ -67,3 +67,18 @@
 #--------------------------------------------------------------------
 
 # logger.threshold = 4
+
+#--------------------------------------------------------------------
+# ERGOFLIP OPERATOR MAILS (settle cron: game results digest, low house funds)
+#--------------------------------------------------------------------
+
+# NOTIFY_EMAIL = you@example.com
+# NOTIFY_OUTBOX = /tmp/ergoflip-outbox.txt   # write mails to a file instead of sending (development)
+# email.protocol = smtp
+# email.SMTPHost = smtp.gmail.com
+# email.SMTPPort = 587
+# email.SMTPCrypto = tls
+# email.SMTPUser = you@example.com
+# email.SMTPPass = <app password>
+# email.fromEmail = you@example.com
+# email.fromName = ErgoFlip
