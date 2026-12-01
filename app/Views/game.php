@@ -251,7 +251,7 @@ Alpine.data('game', () => ({
             body: body && JSON.stringify(body),
         });
         const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
-        if (!r.ok || data.error) throw new Error(data.error || data.message || `HTTP ${r.status}`);
+        if (!r.ok || data.error) throw Object.assign(new Error(data.error || data.message || `HTTP ${r.status}`), { status: r.status });
         return data;
     },
     async run(fn) {
@@ -329,8 +329,21 @@ Alpine.data('game', () => ({
             this.step = `You picked${choice}. Waiting for a block (usually ~2 min, ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} so far)…`;
         }, 1000);
         try {
-            for (let notPlayed = 0; ; ) {
-                const res = await this.api('reveal', this.joined ? { answerHash: this.joined.answerHash } : {});
+            for (let notPlayed = 0, fails = 0; ; ) {
+                let res;
+                try {
+                    res = await this.api('reveal', this.joined ? { answerHash: this.joined.answerHash } : {});
+                    fails = 0; this.error = '';
+                } catch (e) {
+                    // only a definite answer ends the wait: no such game (400), the offer expired, no open game.
+                    // Anything else (network, 5xx, 429) is retried; the game stays remembered for a reload.
+                    if (e.status === 400 || /expired|No open game/.test(e.message)) throw e;
+                    if (e.status === 403) { this.error = 'Your session expired: reload the page to see the result.'; return; } // CSRF token stale
+                    fails++;
+                    this.error = 'Connection problem, retrying…';
+                    await new Promise((r) => setTimeout(r, Math.min(60000, 15000 * 2 ** (fails - 1))));
+                    continue;
+                }
                 if (!res.pending) { this.step = 'The house is revealing…'; return this.settle(res); }
                 // submit failed and the offer is still untouched after ~45 s: it was never broadcast, stop waiting
                 // (with a txId we keep waiting: our node may simply not have seen it yet)
