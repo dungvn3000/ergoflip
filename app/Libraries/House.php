@@ -54,15 +54,26 @@ final class House
         return str_starts_with($hex, '0e') ? (string) hex2bin(substr($hex, 4)) : '';
     }
 
-    /** GET on the Ergo node (ERGO_NODE_URL); null on 404. */
-    public static function node(string $path): ?array
+    /** GET (or POST with a JSON $post body) on the Ergo node (ERGO_NODE_URL); null on 404. */
+    public static function node(string $path, ?string $post = null): ?array
     {
         $url = rtrim(env('ERGO_NODE_URL', 'https://sv1.erg.vn'), '/') . $path;
-        $body = @file_get_contents($url, false, stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 15]]));
+        $http = ['ignore_errors' => true, 'timeout' => 15];
+        if ($post !== null) $http += ['method' => 'POST', 'header' => "Content-Type: application/json\r\n", 'content' => $post];
+        $body = @file_get_contents($url, false, stream_context_create(['http' => $http]));
         $status = (int) (explode(' ', http_get_last_response_headers()[0] ?? '')[1] ?? 0);
         if ($status === 404) return null;
         if ($body === false || $status !== 200) throw new RuntimeException("node $status: $path");
         return json_decode($body, true, 512, JSON_BIGINT_AS_STRING) ?? throw new RuntimeException("node bad JSON: $path");
+    }
+
+    /**
+     * Unspent boxes of an address as the mempool sees them, newest first, at most $limit: the address comes from an
+     * unauthenticated request, so a wallet with thousands of boxes (an exchange) must not make the server load them all.
+     */
+    public static function recentBoxes(string $address, int $limit): array
+    {
+        return self::node("/blockchain/box/unspent/byAddress?offset=0&limit=$limit&sortDirection=desc&includeUnconfirmed=true&excludeMempoolSpent=true", json_encode($address)) ?? [];
     }
 
     /** The box if it exists and nothing spends it, not even a pending tx (confirmed, or created in the mempool). */

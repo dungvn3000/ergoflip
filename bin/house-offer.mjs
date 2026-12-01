@@ -95,6 +95,8 @@ try {
   }
   process.stdout.write(json({ houseInputIds: picked.map((b) => b.boxId), offers }) + "\n");
 } catch (e) {
-  process.stdout.write(json({ error: e.message }) + "\n");
+  // the house stake is checked above, so Fleet's InsufficientInputs here means the player's boxes do not cover bet + fee
+  const message = /^Insufficient inputs/.test(e.message) ? "not enough ERG in your wallet for this bet + fee" : e.message;
+  process.stdout.write(json({ error: message }) + "\n");
   process.exitCode = 1;
 }

@@ -20,7 +20,8 @@ class Game extends BaseController
 {
     private const MIN_BET = 10_000_000;   // 0.01 ERG: pot minus fee must stay well above the 0.001 ERG box minimum
     private const FEE = 1_100_000;
-    private const MAX_STALE = 30;         // bet changes kept per session (each old offer stays valid until one confirms)
+    private const MAX_STALE = 30;
+    private const PLAYER_BOXES = 50;      // newest boxes of the player read for a bet (the address is not authenticated)         // bet changes kept per session (each old offer stays valid until one confirms)
 
     // R4 player's pick, R5 house commitment, R6 house key, R7 player key; OUTPUTS(0).R4/R5 = revealed side + secret.
     // The side must be HEAD or TAIL, so the house cannot commit to a side nobody can ever match.
@@ -124,18 +125,27 @@ class Game extends BaseController
             $side = random_int(0, 1) ? 'HEAD' : 'TAIL';
             $secret = bin2hex(random_bytes(16));
             $answerHash = ErgoWallet::blake2b256($secret . $side);
-            $offer = $this->offer([
-                'height'        => $this->height(),
-                'network'       => $this->network(),
-                'houseBoxes'    => $house->boxes($this->houseAddress()),
-                'playerBoxes'   => $house->boxes($player),
-                'gameAddress'   => $this->contract()['address'],
-                'price'         => $price,
-                'fee'           => self::FEE,
-                'answerHash'    => $answerHash,
-                'playerAddress' => $player,
-                'reuseHouseBoxIds' => $reuse,
-            ]);
+            $playerBoxes = [];
+            try {
+                $offer = $this->offer([
+                    'height'        => $this->height(),
+                    'network'       => $this->network(),
+                    'houseBoxes'    => $house->boxes($this->houseAddress()),
+                    'playerBoxes'   => $playerBoxes = House::recentBoxes($player, self::PLAYER_BOXES),
+                    'gameAddress'   => $this->contract()['address'],
+                    'price'         => $price,
+                    'fee'           => self::FEE,
+                    'answerHash'    => $answerHash,
+                    'playerAddress' => $player,
+                    'reuseHouseBoxIds' => $reuse,
+                ]);
+            } catch (RuntimeException $e) {
+                // only the newest boxes are read: many small ones may not add up; one box sent to yourself fixes it
+                if (str_contains($e->getMessage(), 'not enough ERG') && count($playerBoxes) >= self::PLAYER_BOXES) {
+                    throw new RuntimeException('Your wallet has too many small boxes for this bet: send your whole balance to yourself in Nautilus (one box), then try again');
+                }
+                throw $e;
+            }
             $r = [
                 'price'         => $price,
                 'player'        => $player,

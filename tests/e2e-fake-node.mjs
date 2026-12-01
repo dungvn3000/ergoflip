@@ -124,6 +124,19 @@ for (const body of [{ bet: "0.05", address: [] }, { bet: [], address: ergo.addre
   assert.ok(!r.html && !JSON.stringify(r).includes(house.mnemonic.split(" ")[0] + " " + house.mnemonic.split(" ")[1]), "no debug page, no mnemonic");
 }
 
+// only the 50 newest boxes of the (unauthenticated) player address are read: a dusty wallet gets a clear hint
+{
+  const dusty = ErgoHDKey.fromMnemonicSync(newWallet().mnemonic).deriveChild(0);
+  for (let i = 0; i < 60; i++) node.fund(dusty.address.ergoTree, 1_000_000);
+  const r = await call("/api/start", { bet: "0.05", address: dusty.address.encode() });
+  assert.match(r.error ?? "", /too many small boxes/, JSON.stringify(r));
+  node.fund(dusty.address.ergoTree, 1_000_000_000); // "send everything to yourself": one big, newest box
+  const ok = await call("/api/start", { bet: "0.05", address: dusty.address.encode() });
+  assert.equal(ok.status, 200, JSON.stringify(ok));
+  assert.ok(ok.offers.HEAD.playerIndexes.length <= 50, "at most the 50 newest boxes");
+}
+await call("/api/reveal", {}); // leave no open offer in this session for the checks below
+
 const BET = 50_000_000, fee = Number(FEE);
 let expected = 1_000_000_000, wins = 0, gameAddress;
 for (let i = 0; i < 4; i++) {
