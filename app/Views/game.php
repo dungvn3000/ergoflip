@@ -67,7 +67,10 @@
                     <div class="font-pixel text-lg sm:text-xl my-1"><span x-text="erg(balance)"></span> ERG</div>
                     <div class="font-mono text-sm truncate opacity-70" x-text="address"></div>
                 </div>
-                <button class="pixel-btn btn btn-sm bg-base-100" @click="refresh()" :disabled="busy" aria-label="Refresh" title="Refresh"><?= icon('refresh', 'w-4 h-4') ?></button>
+                <div class="flex gap-2">
+                    <button class="pixel-btn btn btn-sm bg-base-100" @click="refresh()" :disabled="busy" aria-label="Refresh" title="Refresh"><?= icon('refresh', 'w-4 h-4') ?></button>
+                    <button class="pixel-btn btn btn-sm bg-base-100" @click="disconnect()" :disabled="busy" title="Disconnect to use another wallet"><?= icon('logout', 'w-4 h-4') ?> DISCONNECT</button>
+                </div>
             </div>
         </template>
     </section>
@@ -212,7 +215,7 @@ const plain = (o) => JSON.parse(JSON.stringify(o));
 
 Alpine.data('game', () => ({
     s: {}, bet: '0.01', busy: false, starting: false, step: '', muted: store.get('muted', false), joined: store.get('joined', null), error: '', waiting: false, face: 'HEAD', last: null, verify: null,
-    address: '', balance: null, fee: Number(FEE), history: store.get('history', []), claim: store.get('claim', null),
+    address: '', addresses: [], balance: null, fee: Number(FEE), history: store.get('history', []), claim: store.get('claim', null),
 
     async init() {
         await this.run(async () => { this.s = await this.api('state'); });
@@ -236,7 +239,7 @@ Alpine.data('game', () => ({
         if (!r || !tree || !this.address) return 'not loaded yet';
         for (const choice of ['HEAD', 'TAIL']) {
             const offer = r.offers?.[choice];
-            const problem = offer ? checkOffer({ offer, choice, playerAddress: this.address, contractTree: tree, answerHash: r.answerHash, price: r.price }) : 'missing';
+            const problem = offer ? checkOffer({ offer, choice, playerAddress: this.address, walletAddresses: this.addresses, contractTree: tree, answerHash: r.answerHash, price: r.price }) : 'missing';
             if (problem) return `${choice} offer: ${problem}`;
         }
         return null;
@@ -265,9 +268,22 @@ Alpine.data('game', () => ({
             if (!window.ergoConnector?.nautilus) throw new Error('Nautilus Wallet (browser extension) is not installed');
             if (!await ergoConnector.nautilus.connect()) { store.set('connected', false); throw new Error('Nautilus refused the connection'); }
             this.address = await ergo.get_change_address();
+            // Nautilus spreads ERG over many derived addresses: the bet may be paid from any of them (wins and change
+            // still go to the change address)
+            const used = await ergo.get_used_addresses().catch(() => []);
+            this.addresses = [...new Set([this.address, ...used])].slice(0, 20);
             this.balance = await ergo.get_balance();
             store.set('connected', true);
             await this.loadClaims();
+        });
+    },
+    // forget this wallet (to connect another one): a game already sent keeps being tracked by its id
+    disconnect() {
+        return this.run(async () => {
+            try { await window.ergoConnector?.nautilus?.disconnect?.(); } catch (e) { console.warn('[ergoflip] disconnect', e); }
+            this.address = ''; this.addresses = []; this.balance = null;
+            this.claim = null; store.set('claim', null); // reloaded from the server when a wallet connects again
+            store.set('connected', false);
         });
     },
     // unclaimed wins of this wallet, found by the server from its round files: claimable from any device or browser.
@@ -292,7 +308,7 @@ Alpine.data('game', () => ({
         this.step = 'The house is picking a side and pre-signing its stake…';
         await this.run(async () => {
             this.last = null;
-            this.s.round = await this.api('start', { bet: String(this.bet), address: this.address });
+            this.s.round = await this.api('start', { bet: String(this.bet), address: this.address, addresses: this.addresses.length ? this.addresses : [this.address] });
         });
         this.starting = false; this.step = '';
     },

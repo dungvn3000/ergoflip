@@ -649,6 +649,36 @@ console.log("rate limit ok");
   console.log("lost round file dropped from the session ok");
 }
 
+// ---- a wallet whose ERG sits on another address than its change address (Nautilus spreads funds over many)
+{
+  const m = newWallet().mnemonic;
+  const k0 = ErgoHDKey.fromMnemonicSync(m).deriveChild(0), k1 = ErgoHDKey.fromMnemonicSync(m).deriveChild(1);
+  const change = k0.address.encode(), other = k1.address.encode();
+  node.fund(k0.address.ergoTree, 5_000_000); // the change address alone cannot pay 0.02 + fee
+  node.fund(k1.address.ergoTree, 300_000_000);
+  node.mine();
+  const c = await freshClient();
+  assert.match((await c("/api/start", { bet: "0.02", address: change })).error ?? "", /not enough ERG/, "the change address alone is not enough");
+  const c2 = await freshClient();
+  const g = await c2("/api/start", { bet: "0.02", address: change, addresses: [change, other] });
+  assert.ok(g.offers, JSON.stringify(g));
+  const offer = g.offers.HEAD, tx = offer.unsigned;
+  const gameTree = (await c2("/api/state")).contract.ergoTree;
+  assert.ok(offer.playerIndexes.some((n) => tx.inputs[n].ergoTree === k1.address.ergoTree), "the bet is paid from the other address");
+  assert.equal(checkOffer({ offer, choice: "HEAD", playerAddress: change, walletAddresses: [change, other], contractTree: gameTree, answerHash: g.answerHash, price: 20_000_000 }), null, "checkOffer accepts inputs of any wallet address");
+  assert.match(checkOffer({ offer, choice: "HEAD", playerAddress: change, contractTree: gameTree, answerHash: g.answerHash, price: 20_000_000 }) ?? "", /not exactly your boxes/, "without the wallet list the other address is not yours");
+  assert.equal(tx.outputs.find((o) => o.ergoTree === k1.address.ergoTree), undefined, "change goes to the change address, not the paying one");
+  // like Nautilus: each input signed by the wallet key that owns it
+  const owners = [k0, k1].filter((k) => offer.playerIndexes.some((n) => tx.inputs[n].ergoTree === k.address.ergoTree));
+  const signed = new Prover().signTransaction(tx, owners);
+  const res = await submit(completeOffer(offer, offer.playerIndexes.map((n) => signed.inputs[n])));
+  assert.ok(res.ok, JSON.stringify(res.body));
+  node.mine();
+  assert.match((await c2("/api/start", { bet: "0.02", address: change, addresses: Array(21).fill(other) })).error ?? "", /Invalid wallet addresses/, "at most 20 addresses");
+  assert.match((await c2("/api/start", { bet: "0.02", address: change, addresses: ["nope"] })).error ?? "", /Invalid wallet address/);
+  console.log("multi-address wallet ok");
+}
+
 // ---- an internal failure (here: the wallet CLI missing) is logged, never shown: no paths, no stderr
 {
   const { proc: php3, url: base3 } = await startPhp({ ERGO_CLI: "/nonexistent-dir/ergo-wallet.mjs" }, "server 3");

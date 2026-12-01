@@ -28,9 +28,11 @@ export const toBox = (b) => ({
  * operator could still serve a page without it: Nautilus' tx preview stays the last word.
  *   offer: one version from /api/start; choice: 'HEAD'|'TAIL' of that version; contractTree: published game contract
  */
-export function checkOffer({ offer, choice, playerAddress, contractTree, answerHash, price }) {
+export function checkOffer({ offer, choice, playerAddress, walletAddresses = [], contractTree, answerHash, price }) {
   const tx = offer.unsigned, game = tx.outputs[0], regs = game?.additionalRegisters ?? {};
   const me = ErgoAddress.fromBase58(playerAddress);
+  // every address of the wallet: Nautilus may hold the ERG for the bet on any of them
+  const trees = new Set([playerAddress, ...walletAddresses].map((a) => ErgoAddress.fromBase58(a).ergoTree));
   if (game?.ergoTree !== contractTree) return "the game box is not under the published contract";
   if (BigInt(game.value) !== 2n * BigInt(price)) return "the game box does not hold 2 × the bet";
   if (regs.R4 !== bytes(utf8hex(choice))) return `the game box does not record your pick (${choice})`;
@@ -38,7 +40,7 @@ export function checkOffer({ offer, choice, playerAddress, contractTree, answerH
   if (regs.R7 !== SSigmaProp(SGroupElement(me.getPublicKeys()[0])).toHex()) return "a win would not be payable to your wallet";
 
   // you sign exactly your inputs
-  const mine = (b) => b.ergoTree === me.ergoTree;
+  const mine = (b) => trees.has(b.ergoTree);
   const yours = tx.inputs.flatMap((b, n) => (mine(b) ? [n] : []));
   if (yours.join() !== [...offer.playerIndexes].sort((a, b) => a - b).join()) return "the inputs to sign are not exactly your boxes";
   // you pay exactly bet + fee, your tokens all come back, the network fee is the usual one

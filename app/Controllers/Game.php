@@ -22,6 +22,7 @@ class Game extends BaseController
     private const MIN_BET = 10_000_000;   // 0.01 ERG: pot minus fee must stay well above the 0.001 ERG box minimum
     private const FEE = 1_100_000;
     private const MAX_STALE = 30;
+    private const MAX_WALLET_ADDRESSES = 20; // addresses of one wallet read for a bet (Nautilus' used addresses)
     private const PLAYER_BOXES = 50;      // newest boxes of the player read for a bet (the address is not authenticated)         // bet changes kept per session (each old offer stays valid until one confirms)
 
     // R4 player's pick, R5 house commitment, R6 house key, R7 player key; OUTPUTS(0).R4/R5 = revealed side + secret.
@@ -153,6 +154,12 @@ class Game extends BaseController
             $player = $this->request->getJsonVar('address');
             $bet = $this->request->getJsonVar('bet');
             if (! $this->isPlayerAddress($player = is_string($player) ? trim($player) : $player)) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            // the wallet's other addresses (Nautilus spreads ERG over many): the bet may be paid from any of them.
+            // Unauthenticated like the main one: listing someone else's address only yields an offer you cannot sign
+            $wallet = $this->request->getJsonVar('addresses') ?? [];
+            if (! is_array($wallet) || count($wallet) > self::MAX_WALLET_ADDRESSES) throw new \InvalidArgumentException('Invalid wallet addresses');
+            foreach ($wallet as $a) if (! $this->isPlayerAddress($a)) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            $wallet = array_values(array_unique([$player, ...$wallet]));
             if (! is_string($bet)) throw new \InvalidArgumentException('Invalid bet');
             $price = (int) ErgoWallet::toNano($bet);
             if ($price < self::MIN_BET || $price > $this->maxBet()) {
@@ -184,12 +191,17 @@ class Game extends BaseController
             $secret = bin2hex(random_bytes(16));
             $answerHash = ErgoWallet::blake2b256($secret . $side);
             $playerBoxes = [];
+            $truncated = false; // one address had more boxes than we read: its older ones were not considered
             try {
                 $offer = $this->offer([
                     'height'        => $this->height(),
                     'network'       => $this->network(),
                     'houseBoxes'    => $house->boxes($this->houseAddress()),
-                    'playerBoxes'   => $playerBoxes = House::recentBoxes($player, self::PLAYER_BOXES),
+                    'playerBoxes'   => $playerBoxes = array_merge(...array_map(function ($a) use (&$truncated) {
+                        $boxes = House::recentBoxes($a, self::PLAYER_BOXES);
+                        $truncated = $truncated || count($boxes) >= self::PLAYER_BOXES;
+                        return $boxes;
+                    }, $wallet)),
                     'gameAddress'   => $this->contract()['address'],
                     'price'         => $price,
                     'fee'           => self::FEE,
@@ -199,7 +211,7 @@ class Game extends BaseController
                 ]);
             } catch (RuntimeException $e) {
                 // only the newest boxes are read: many small ones may not add up; one box sent to yourself fixes it
-                if (str_contains($e->getMessage(), 'not enough ERG') && count($playerBoxes) >= self::PLAYER_BOXES) {
+                if (str_contains($e->getMessage(), 'not enough ERG') && $truncated) {
                     throw new PublicError('Your wallet has too many small boxes for this bet: send your whole balance to yourself in Nautilus (one box), then try again');
                 }
                 throw $e;
