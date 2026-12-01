@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Libraries\House;
+use App\Libraries\PublicError;
 use CodeIgniter\HTTP\ResponseInterface;
 use ErgoWallet;
 use RuntimeException;
@@ -162,15 +163,15 @@ class Game extends BaseController
             $reuse = null;
             if ($r = $this->round()) {
                 $state = $this->roundState($this->slot());
-                if ($state === 'played') throw new RuntimeException('Your last game is on chain, waiting for the result');
-                if ($state === 'unknown') throw new RuntimeException('Still checking your last offer on the node, try again in a minute');
+                if ($state === 'played') throw new PublicError('Your last game is on chain, waiting for the result');
+                if ($state === 'unknown') throw new PublicError('Still checking your last offer on the node, try again in a minute');
                 if ($state === 'open') {
                     if ($r['player'] === $player && $r['price'] === $price) return $this->publicRound($r);
                     // Other bet: no cancel transaction (it would cost the house a fee per call, an easy drain). The new
                     // offer spends the same house boxes, so at most one offer of this session can ever confirm; the old
                     // ones stay known (stale) so whichever the player submits is revealed and settled.
                     $stale = session('stale') ?? [];
-                    if (count($stale) >= self::MAX_STALE) throw new RuntimeException('Too many bet changes: play your current offer or wait for it to expire');
+                    if (count($stale) >= self::MAX_STALE) throw new PublicError('Too many bet changes: play your current offer or wait for it to expire');
                     $stale[] = array_intersect_key($r, array_flip(['answerHash', 'txIds', 'gameBoxIds', 'houseInputIds', 'price', 'player']));
                     session()->set('stale', $stale);
                     $reuse = $r['houseInputIds'];
@@ -199,7 +200,7 @@ class Game extends BaseController
             } catch (RuntimeException $e) {
                 // only the newest boxes are read: many small ones may not add up; one box sent to yourself fixes it
                 if (str_contains($e->getMessage(), 'not enough ERG') && count($playerBoxes) >= self::PLAYER_BOXES) {
-                    throw new RuntimeException('Your wallet has too many small boxes for this bet: send your whole balance to yourself in Nautilus (one box), then try again');
+                    throw new PublicError('Your wallet has too many small boxes for this bet: send your whole balance to yourself in Nautilus (one box), then try again');
                 }
                 throw $e;
             }
@@ -238,7 +239,7 @@ class Game extends BaseController
                 $saved = House::loadRound($hash) ?? throw new \InvalidArgumentException('Unknown game');
                 $slot = [array_diff_key($saved, array_flip(['secret', 'side']))]; // the secret is loaded only once the box is confirmed
             } else {
-                $slot = $this->slot() ?: throw new RuntimeException('No open game');
+                $slot = $this->slot() ?: throw new PublicError('No open game');
             }
             // settled by `php spark ergoflip:settle` while the player was away: the house already took the box
             foreach ($slot as $r) {
@@ -263,7 +264,7 @@ class Game extends BaseController
                 if ($state !== 'dead') return ['pending' => true];
                 foreach ($slot as $x) $this->saveRound($x + ['outcome' => 'expired']);
                 $this->forgetInSession(end($slot)['answerHash']);
-                throw new RuntimeException('This offer expired (the house box was used elsewhere), start a new game');
+                throw new PublicError('This offer expired (the house box was used elsewhere), start a new game');
             }
             $house = $this->house();
             if ($house->status($box['transactionId'])['status'] !== 'confirmed') return ['pending' => true];
@@ -348,9 +349,12 @@ class Game extends BaseController
             return $this->response->setJSON($fn());
         } catch (\InvalidArgumentException $e) {
             return $this->response->setStatusCode(400)->setJSON(['error' => $e->getMessage()]);
-        } catch (RuntimeException $e) {
-            log_message('error', 'ergoflip: {msg}', ['msg' => $e->getMessage()]);
+        } catch (PublicError $e) {
             return $this->response->setStatusCode(502)->setJSON(['error' => $e->getMessage()]);
+        } catch (RuntimeException $e) {
+            // may carry node output, server paths or config details: logged in full, never shown
+            log_message('error', 'ergoflip: {msg}', ['msg' => $e->getMessage()]);
+            return $this->response->setStatusCode(502)->setJSON(['error' => 'Service temporarily unavailable, please try again']);
         } catch (\Throwable $e) {
             // anything else (warnings turned into ErrorException, type errors...) must never reach CodeIgniter's error
             // page: in development it dumps $_SERVER, which holds HOUSE_MNEMONIC from .env
@@ -461,7 +465,9 @@ class Game extends BaseController
         $code = proc_close($proc);
         $data = json_decode($out, true, 512, JSON_BIGINT_AS_STRING);
         if (! is_array($data)) throw new RuntimeException("house-offer bad output (exit $code): $out $err");
-        if ($code !== 0 || isset($data['error'])) throw new RuntimeException($data['error'] ?? "house-offer exit $code");
+        // the script's own error messages are written for players (not enough ERG, house cannot cover...); a crash is not
+        if (isset($data['error'])) throw new PublicError($data['error']);
+        if ($code !== 0) throw new RuntimeException("house-offer exit $code");
         // the txs go to Nautilus as-is: decoded as objects so empty maps (registers, extension) stay {} and not []
         $data['offersRaw'] = json_decode($out, false, 512, JSON_BIGINT_AS_STRING)->offers;
         return $data;

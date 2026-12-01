@@ -577,5 +577,23 @@ assert.equal(limited.status, 429);
 assert.ok(Number(limited.headers.get("retry-after")) >= 1, "Retry-After header");
 assert.match((await limited.json()).error, /Too many requests/);
 assert.equal((await fetch(`${base2}/api/state`, { headers: { cookie: cookie2 } })).status, 200, "other API calls have their own bucket");
-console.log("rate limit ok\nall e2e checks passed");
+console.log("rate limit ok");
+
+// ---- an internal failure (here: the wallet CLI missing) is logged, never shown: no paths, no stderr
+{
+  const port3 = port + 2;
+  const php3 = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port3}`, "-t", "public", "public/index.php"], { cwd: app, env: { ...appEnv, ERGO_CLI: "/nonexistent-dir/ergo-wallet.mjs" }, stdio: "ignore" });
+  process.on("exit", () => php3.kill());
+  const base3 = `http://127.0.0.1:${port3}`;
+  for (let i = 0; ; i++) { try { await fetch(base3); break; } catch { if (i > 50) throw new Error("server 3 did not start"); await new Promise((r) => setTimeout(r, 200)); } }
+  const c3 = await freshClient(base3);
+  const r = await c3("/api/start", { bet: "0.05", address: ergo.address });
+  assert.equal(r.status, 502, JSON.stringify(r));
+  assert.equal(r.error, "Service temporarily unavailable, please try again");
+  assert.doesNotMatch(JSON.stringify(r), /nonexistent|\/Users\/|node_modules|stderr|exit \d/, "no internal detail in the answer");
+  assert.match((await c3("/api/start", { bet: "0.001", address: ergo.address })).error ?? "", /^Bet must be between/, "player-facing errors still shown");
+  php3.kill();
+  console.log("internal errors hidden ok");
+}
+console.log("all e2e checks passed");
 process.exit(0);
