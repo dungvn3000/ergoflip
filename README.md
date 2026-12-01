@@ -46,7 +46,7 @@ Constants: `head = "HEAD"`, `tail = "TAIL"` (UTF-8, `Coll[Byte]`). Source of tru
 
 ## Stack
 
-- [CodeIgniter 4](https://codeigniter.com) (PHP 8.2+), Tailwind CSS + [daisyUI](https://daisyui.com) (retro theme), [Alpine.js](https://alpinejs.dev)
+- [CodeIgniter 4](https://codeigniter.com) (PHP 8.5+), Tailwind CSS + [daisyUI](https://daisyui.com) (retro theme), [Alpine.js](https://alpinejs.dev)
 - [ergo_php](https://github.com/dungvn3000/ergo_php) (sibling folder `../ergo_php`): Ergo wallet CLI on [Fleet SDK](https://github.com/fleet-sdk/fleet) with a PHP wrapper, used for the house wallet
 - [Fleet SDK](https://github.com/fleet-sdk/fleet) in the browser (player transactions) and in `bin/house-offer.mjs` (house multi-party signing)
 - Nautilus Wallet (EIP-12 dApp connector) for players
@@ -54,7 +54,7 @@ Constants: `head = "HEAD"`, `tail = "TAIL"` (UTF-8, `Coll[Byte]`). Source of tru
 
 ## Requirements
 
-- PHP 8.2+ with `ext-sodium` (blake2b) and `ext-gd` (only for `bin/pixel-coin.php`)
+- PHP 8.5+ with `ext-sodium` (blake2b) and `ext-gd` (only for `bin/pixel-coin.php`); `composer install` and Composer's platform check refuse older versions
 - Node.js 18+ (ergo_php CLI and `bin/house-offer.mjs`)
 - [ergo_php](https://github.com/dungvn3000/ergo_php) checked out next to this folder (`../ergo_php`), with `npm install` done
 - An Ergo node with the extra index enabled (`isExplorer = true`), default `https://sv1.erg.vn`
