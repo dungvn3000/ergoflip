@@ -107,8 +107,8 @@
                     </div>
                     <div class="text-base break-all opacity-80 leading-tight">House commitment (goes into R5 of the game box): <span class="font-mono text-xs" x-text="s.round.answerHash"></span></div>
                     <div class="text-lg" :class="offerOk() ? 'text-success' : 'text-error'">
-                        <span x-show="offerOk()"><?= icon('circle-check', 'w-5 h-5 -mt-1') ?> Both offers lock the bets in the published contract</span>
-                        <span x-show="!offerOk()"><?= icon('circle-x', 'w-5 h-5 -mt-1') ?> Offer does not match the published contract: do not play</span>
+                        <span x-show="offerOk()"><?= icon('circle-check', 'w-5 h-5 -mt-1') ?> Both offers checked: published contract, your pick, your key, you pay bet + fee</span>
+                        <span x-show="!offerOk()"><?= icon('circle-x', 'w-5 h-5 -mt-1') ?> Do not play: <span x-text="offerProblem()"></span></span>
                         <button class="link" @click="$refs.contract.showModal()">view</button>
                     </div>
                     <div class="grid grid-cols-2 gap-4" x-show="!waiting">
@@ -201,7 +201,7 @@
 
 <script type="module">
 import Alpine from "alpinejs";
-import { completeOffer, buildClaim, FEE } from "<?= base_url('js/flip-tx.js') ?>";
+import { completeOffer, buildClaim, checkOffer, FEE } from "<?= base_url('js/flip-tx.js') ?>";
 import { play, unlock } from "<?= base_url('js/sfx.js') ?>";
 
 const CSRF = <?= json_encode(csrf_hash()) ?>;
@@ -228,13 +228,19 @@ Alpine.data('game', () => ({
     explorer(kind, id) { return this.s.network === 'testnet' ? `https://testnet.ergoplatform.com/en/${kind}/${id}` : `https://ergexplorer.com/${kind}/${id}`; },
     addressUrl(a) { return this.explorer('addresses', a); },
     // both versions must put the game box (OUTPUTS(0)) under the published contract, with the shown commitment in R5
-    offerOk() {
+    // both versions checked before any click (checkOffer: contract, 2 × bet, commitment, your pick in R4, your key in
+    // R7, you pay exactly bet + fee, tokens back, usual fee); the first problem found, or null
+    offerProblem() {
         const r = this.s.round, tree = this.s.contract?.ergoTree;
-        return !!(r && tree) && ['HEAD', 'TAIL'].every((c) => {
-            const out = r.offers?.[c]?.unsigned?.outputs?.[0];
-            return out?.ergoTree === tree && out.additionalRegisters?.R5 === `0e20${r.answerHash}` && String(out.value) === String(2 * r.price);
-        });
+        if (!r || !tree || !this.address) return 'not loaded yet';
+        for (const choice of ['HEAD', 'TAIL']) {
+            const offer = r.offers?.[choice];
+            const problem = offer ? checkOffer({ offer, choice, playerAddress: this.address, contractTree: tree, answerHash: r.answerHash, price: r.price }) : 'missing';
+            if (problem) return `${choice} offer: ${problem}`;
+        }
+        return null;
     },
+    offerOk() { return this.offerProblem() === null; },
     tx(id) { return this.explorer('transactions', id); },
 
     async api(path, body) {
@@ -296,7 +302,8 @@ Alpine.data('game', () => ({
         await this.run(async () => {
             const round = this.s.round;
             if (round.player !== this.address) throw new Error('This game was opened for another wallet, press Refresh');
-            if (!this.offerOk()) throw new Error('The offer does not match the published contract, not signing it');
+            const problem = this.offerProblem();
+            if (problem) throw new Error(`Not signing: ${problem}`);
             const offer = plain(round.offers[choice]);
             this.step = 'Sign the transaction in the Nautilus window (it may be behind your browser)…';
             // the house already signed its inputs of this version; Nautilus signs only the player's

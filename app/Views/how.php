@@ -79,7 +79,7 @@ $explorer = static fn (string $kind, string $id): string => $network === 'testne
             <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>You cannot see the side early.</strong> You only get the hash; guessing a 128-bit secret is not possible.</span></li>
             <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>You cannot switch your pick.</strong> Both versions spend the same boxes, so only one can ever confirm, and the house reveals only after it is in a block.</span></li>
             <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>Nobody can change the stakes.</strong> Every signature covers the whole transaction: change an amount and the other side's signature no longer holds.</span></li>
-            <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>Your browser double-checks.</strong> Before you sign, the page verifies that both offers lock the bets in the published contract with the commitment you were shown; if not, it refuses to sign.</span></li>
+            <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>Your browser double-checks.</strong> Before you sign, the page verifies both offers: the game box uses the published contract, holds 2 × the bet and the commitment you were shown, records your pick and pays a win to your own key, and you pay exactly the bet + the network fee with all your tokens coming back. If anything differs, it refuses to sign. Nautilus' transaction preview remains the final check.</span></li>
         </ul>
     </section>
 

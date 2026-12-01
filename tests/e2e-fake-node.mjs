@@ -21,7 +21,7 @@ const req = createRequire(`${ergoPhp}/package.json`);
 const { ErgoAddress, TransactionBuilder, OutputBuilder } = await import(req.resolve("@fleet-sdk/core"));
 const { ErgoHDKey, Prover } = await import(req.resolve("@fleet-sdk/wallet"));
 const { SColl, SByte, SSigmaProp, SGroupElement } = await import(req.resolve("@fleet-sdk/serializer"));
-const { buildClaim, completeOffer, toBox, FEE } = await import(`${app}/public/js/flip-tx.js`);
+const { buildClaim, completeOffer, checkOffer, toBox, FEE } = await import(`${app}/public/js/flip-tx.js`);
 const { startFakeNode } = await import(`${ergoPhp}/fake-node.mjs`);
 
 const cli = `${ergoPhp}/ergo-wallet.mjs`;
@@ -121,10 +121,31 @@ for (let i = 0; i < 4; i++) {
   // Nautilus (ergo-lib) rejects [] where a map is expected; PHP turns {} into [] unless it keeps objects
   assert.doesNotMatch(JSON.stringify(round.offers), /"(additionalRegisters|extension)":\[\]/, "empty maps must stay {}");
   assert.notEqual(HEAD.txId, TAIL.txId);
-  // what the page's offerOk() checks: the game box is under the published contract, with the shown commitment
-  for (const o of [HEAD, TAIL]) {
-    assert.equal(o.unsigned.outputs[0].ergoTree, st.contract.ergoTree);
-    assert.equal(o.unsigned.outputs[0].additionalRegisters.R5, `0e20${round.answerHash}`);
+  // what the page checks before signing (checkOffer), on both versions
+  const ctx = (offer, choice) => ({ offer, choice, playerAddress: ergo.address, contractTree: st.contract.ergoTree, answerHash: round.answerHash, price: BET });
+  for (const c of ["HEAD", "TAIL"]) assert.equal(checkOffer(ctx(round.offers[c], c)), null, `${c} offer passes checkOffer`);
+  if (i === 0) {
+    // a buggy or tampered offer must be refused, each for its reason
+    const pkHex = (a) => SSigmaProp(SGroupElement(ErgoAddress.fromBase58(a).getPublicKeys()[0])).toHex();
+    const playerTree = ErgoAddress.fromBase58(ergo.address).ergoTree, houseTree = ErgoAddress.fromBase58(house.address).ergoTree;
+    const tamper = (f) => { const o = structuredClone(HEAD); f(o.unsigned, o); return checkOffer(ctx(o, "HEAD")) ?? ""; };
+    assert.match(tamper((tx) => { tx.outputs[0].additionalRegisters.R4 = TAIL.unsigned.outputs[0].additionalRegisters.R4; }), /does not record your pick/);
+    assert.match(tamper((tx) => { tx.outputs[0].additionalRegisters.R7 = pkHex(house.address); }), /not be payable to your wallet/);
+    assert.match(tamper((tx) => {
+      const change = tx.outputs.find((o) => o.ergoTree === playerTree);
+      change.value = String(BigInt(change.value) - 10_000_000n);
+      tx.outputs.push({ ...change, ergoTree: houseTree, value: "10000000" });
+    }), /you would pay \d+ nanoERG instead of bet \+ fee/);
+    assert.match(tamper((tx) => {
+      const feeBox = tx.outputs.find((o) => o.ergoTree !== playerTree && o.ergoTree !== houseTree && o !== tx.outputs[0]);
+      const houseChange = tx.outputs.find((o) => o.ergoTree === houseTree);
+      feeBox.value = String(BigInt(feeBox.value) - 100_000n);
+      houseChange.value = String(BigInt(houseChange.value) + 100_000n);
+    }), /unexpected network fee/);
+    assert.match(tamper((tx) => { tx.outputs[0].ergoTree = houseTree; }), /not under the published contract/);
+    assert.match(tamper((_, o) => { o.playerIndexes = [...o.playerIndexes, o.unsigned.inputs.findIndex((b) => b.ergoTree === houseTree)]; }), /not exactly your boxes/);
+    assert.match(tamper((tx) => { tx.inputs.find((b) => b.ergoTree === playerTree).assets = [{ tokenId: "c".repeat(64), amount: "5" }]; }), /tokens would not all come back/);
+    assert.match(checkOffer(ctx(HEAD, "TAIL")) ?? "", /does not record your pick \(TAIL\)/, "HEAD version is not the TAIL pick");
   }
   assert.deepEqual(HEAD.unsigned.inputs.map((x) => x.boxId), TAIL.unsigned.inputs.map((x) => x.boxId), "both versions spend the same boxes");
   assert.equal(HEAD.unsigned.inputs.length - HEAD.playerIndexes.length, 1, "one house box covers the bet: picked alone");
