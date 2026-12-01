@@ -215,4 +215,6 @@ node tests/e2e-fake-node.mjs
 
 Made by [@dungvn3000](https://x.com/dungvn3000).
 
-The `LICENSE` file comes from the CodeIgniter 4 app starter.
+## License
+
+[MIT](LICENSE). Parts derived from the CodeIgniter 4 app starter keep their MIT notice (included in `LICENSE`).

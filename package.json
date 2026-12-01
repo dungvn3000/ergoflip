@@ -1,6 +1,7 @@
 {
   "name": "ergoflip-assets",
   "private": true,
+  "license": "MIT",
   "type": "module",
   "description": "Builds the self-hosted front-end assets of ErgoFlip into public/ (CSS, vendor JS, fonts). The built files are committed: the server needs only PHP.",
   "scripts": {

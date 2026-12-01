@@ -96,6 +96,8 @@ $explorer = static fn (string $kind, string $id): string => $network === 'testne
             <div class="uppercase opacity-70">ergoTree</div>
             <div class="font-mono text-xs"><?= esc($contract['ergoTree']) ?></div>
         </div>
+        <p class="text-xl">The whole game is open source: the contract, the house's offer builder, the checks your browser runs before Nautilus signs, and the server.
+            <a class="link inline-flex items-center gap-1" href="https://github.com/dungvn3000/ergoflip" target="_blank" rel="noopener"><?= icon('brand-github', 'w-5 h-5') ?>Read the code on GitHub</a>.</p>
     </section>
 
     <section class="pixel-box bg-base-100 p-6 space-y-3">
