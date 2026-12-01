@@ -12,3 +12,12 @@ if (! function_exists('icon')) {
         return preg_replace('/class="[^"]*"/', 'class="inline-block shrink-0 ' . esc($class, 'attr') . '" aria-hidden="true"', $svg, 1);
     }
 }
+
+// URL of a file under public/ with its modification time as version: a deploy that changes the file changes the URL,
+// so browsers and Cloudflare (which keep JS/CSS for hours) load the new code at once.
+if (! function_exists('asset')) {
+    function asset(string $path): string
+    {
+        return base_url($path) . '?v=' . (@filemtime(FCPATH . $path) ?: '0');
+    }
+}

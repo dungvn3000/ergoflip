@@ -39,5 +39,5 @@ $author = ['@type' => 'Person', 'name' => 'dungvn3000', 'url' => 'https://x.com/
 <?php endif ?>
     <!-- everything self-hosted and pinned (package-lock.json): no CDN can change what runs on a page that asks Nautilus to sign.
          Rebuild after changing classes in the views: npm run build -->
-    <link rel="stylesheet" href="<?= base_url('css/app.css') ?>?v=<?= filemtime(FCPATH . 'css/app.css') ?>">
+    <link rel="stylesheet" href="<?= asset('css/app.css') ?>">
     <link rel="preload" href="<?= base_url('fonts/vt323-latin-400-normal.woff2') ?>" as="font" type="font/woff2" crossorigin>

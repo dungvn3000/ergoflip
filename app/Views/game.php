@@ -18,9 +18,9 @@
     <script type="importmap" {csp-script-nonce}>
     {
         "imports": {
-            "alpinejs": "<?= base_url('js/vendor/alpine.js') ?>",
-            "@fleet-sdk/core": "<?= base_url('js/vendor/fleet-core.js') ?>",
-            "@fleet-sdk/serializer": "<?= base_url('js/vendor/fleet-serializer.js') ?>"
+            "alpinejs": "<?= asset('js/vendor/alpine.js') ?>",
+            "@fleet-sdk/core": "<?= asset('js/vendor/fleet-core.js') ?>",
+            "@fleet-sdk/serializer": "<?= asset('js/vendor/fleet-serializer.js') ?>"
         }
     }
     </script>
@@ -205,8 +205,8 @@
 
 <script type="module" {csp-script-nonce}>
 import Alpine from "alpinejs";
-import { completeOffer, buildClaim, checkOffer, FEE } from "<?= base_url('js/flip-tx.js') ?>";
-import { play, unlock } from "<?= base_url('js/sfx.js') ?>";
+import { completeOffer, buildClaim, checkOffer, FEE } from "<?= asset('js/flip-tx.js') ?>";
+import { play, unlock } from "<?= asset('js/sfx.js') ?>";
 
 const CSRF = <?= json_encode(csrf_hash()) ?>;
 const store = { get: (k, d) => JSON.parse(localStorage.getItem(`ergoflip.${k}`) ?? 'null') ?? d, set: (k, v) => localStorage.setItem(`ergoflip.${k}`, JSON.stringify(v)) };
