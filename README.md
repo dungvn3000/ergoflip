@@ -90,6 +90,19 @@ php -S 127.0.0.1:8080 -t public public/index.php
 
 Open http://localhost:8080, connect Nautilus and play.
 
+## House wins: settle cron
+
+The browser reveals a game only while the player's page is open, and a player who lost has no reason to come back.
+`php spark ergoflip:settle` goes through the saved rounds and, for every game box that is in a block and not settled
+yet, takes it when the house won (or records the player win, which then waits for the player's claim). It also retries
+house withdraws that failed. Running it twice never sends a second withdraw, and a player who comes back later sees the
+result the cron recorded.
+
+```cron
+# every 5 minutes: take the house wins of games nobody revealed
+*/5 * * * * cd /path/to/ergoflip && php spark ergoflip:settle >> writable/logs/settle.log 2>&1
+```
+
 ## House wallet: split into boxes
 
 Each game spends one house box, picked at random among the boxes that cover the bet. With a single big box, concurrent
@@ -123,7 +136,7 @@ version), use absolute paths, e.g. `/usr/bin/php`, and set `NODE_BIN` / `ERGO_CL
 
 End-to-end test against ergo_php's fake node (every transaction is verified with sigmastate; no network, no real ERG).
 It starts the app, plays several rounds as house and player, and checks balances, the contract, CSRF, crafted boxes,
-offer cancellation, `ergoflip:split`, and that secrets never reach the session:
+offer cancellation, `ergoflip:split`, `ergoflip:settle`, and that secrets never reach the session:
 
 ```bash
 node tests/e2e-fake-node.mjs
@@ -136,6 +149,7 @@ node tests/e2e-fake-node.mjs
 | `app/Controllers/Game.php` | API (`state`, `start`, `reveal`), game contract, round storage, robots/sitemap |
 | `app/Libraries/House.php` | House wallet and settings from `.env` (shared by the controller and commands) |
 | `app/Commands/SplitHouse.php` | `php spark ergoflip:split`: split the house wallet into equal boxes |
+| `app/Commands/Settle.php` | `php spark ergoflip:settle`: take the house wins of games nobody revealed |
 | `app/Views/game.php` | Game page (Alpine app: Nautilus, offers, reveal polling, claim) |
 | `app/Views/how.php` | How it works page |
 | `app/Views/_head.php`, `_footer.php` | Shared head (SEO, styles) and footer |
@@ -153,7 +167,7 @@ node tests/e2e-fake-node.mjs
 - [ ] `app.baseURL` set to the real domain; HTTPS with `cookie.secure = true`
 - [ ] `HOUSE_MNEMONIC` protected (file permissions or a secret manager); house wallet funded for `GAME_MAX_BET`
 - [ ] `writable/rounds/` backed up: a lost secret locks its game box for good
-- [ ] House wallet split into boxes (`php spark ergoflip:split`) and the cron entry installed
+- [ ] House wallet split into boxes (`php spark ergoflip:split`) and both cron entries installed (`ergoflip:settle`, `ergoflip:split --if-below`)
 - [ ] Use the compiled `ergo-wallet` binary; build Tailwind to a static CSS file instead of the CDN build
 
 ## Author

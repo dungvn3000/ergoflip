@@ -210,5 +210,42 @@ assert.match((await spark("ergoflip:split", "--size", "0.5")).out, /must cover t
 await play(open, "HEAD"); // the open offer still works after the split
 node.mine();
 assert.equal((await reveal()).status, 200);
-console.log("ergoflip:split ok\nall e2e checks passed");
+console.log("ergoflip:split ok");
+
+// ---- php spark ergoflip:settle: the player submits and closes the page; cron settles, the page later shows the result
+node.mine();
+const seen = { house: 0, player: 0 };
+for (let i = 0; i < 3; i++) {
+  const g = await start("0.02");
+  await play(g, i % 2 ? "HEAD" : "TAIL");
+  assert.match((await spark("ergoflip:settle")).out, /Settled 0 house wins, 0 player wins/, "not in a block yet: nothing done");
+  node.mine();
+  const pool = node.mempool.length;
+  const st1 = await spark("ergoflip:settle");
+  assert.equal(st1.code, 0, st1.out);
+  const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${g.answerHash}.json`, "utf8"));
+  if (saved.outcome === "house") {
+    assert.match(st1.out, /house won, took box/);
+    assert.equal(node.mempool.length, pool + 1, "one withdraw tx");
+    assert.equal(saved.houseTxs.length, 1);
+    await spark("ergoflip:settle");
+    assert.equal(node.mempool.length, pool + 1, "a second run sends nothing");
+    const back = await reveal(); // the player comes back
+    assert.equal(back.status, 200, JSON.stringify(back));
+    assert.equal(back.won, false);
+    assert.deepEqual(back.houseTxs, saved.houseTxs, "the page shows the cron's withdraw");
+    assert.equal(node.mempool.length, pool + 1, "reveal does not withdraw again");
+    seen.house++;
+  } else {
+    assert.equal(saved.outcome, "player");
+    assert.match(st1.out, /player won, box .* waits for the claim/);
+    assert.equal(node.mempool.length, pool, "nothing sent for a player win");
+    const back = await reveal();
+    assert.equal(back.won, true);
+    assert.ok((await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: back.claims[0], to: ergo.address, side: back.coin, secret: back.secret })))).ok);
+    seen.player++;
+  }
+  node.mine();
+}
+console.log(`ergoflip:settle ok (${seen.house} house wins taken by cron, ${seen.player} player wins left for the claim)\nall e2e checks passed`);
 process.exit(0);

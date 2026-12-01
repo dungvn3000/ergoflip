@@ -148,6 +148,11 @@ class Game extends BaseController
     {
         return $this->api(function () {
             $r = $this->round() ?? throw new RuntimeException('No open game');
+            // settled by `php spark ergoflip:settle` while the player was away: the house already took the box
+            if ($done = $this->houseSettled($r['answerHash'])) {
+                session()->remove('round');
+                return $this->result($done, false, []);
+            }
             $box = $this->gameBox($r);
             if ($box === null) {
                 // open, played (tx still propagating to our node) or unknown: keep waiting, never forget the secret on a guess
@@ -164,30 +169,44 @@ class Game extends BaseController
             $won = $choice === $r['side'];
             $houseTxs = [];
             if (! $won) {
-                try {
-                    $houseTxs[] = $house->send($this->houseAddress(), (string) ($box['value'] - self::FEE), boxes: [$box['boxId']], regs: [
-                        'R4' => 'bytes:' . bin2hex($r['side']),
-                        'R5' => 'bytes:' . bin2hex($r['secret']),
-                    ])['txId'];
-                } catch (RuntimeException $e) {
-                    log_message('error', 'ergoflip house withdraw {box}: {msg}', ['box' => $box['boxId'], 'msg' => $e->getMessage()]);
+                // the settle cron may have just taken it: never send a second withdraw for the same box
+                $houseTxs = $this->houseSettled($r['answerHash'])['houseTxs'] ?? [];
+                if (! $houseTxs) {
+                    try {
+                        $houseTxs[] = House::withdraw($r, $box);
+                    } catch (RuntimeException $e) {
+                        log_message('error', 'ergoflip house withdraw {box}: {msg}', ['box' => $box['boxId'], 'msg' => $e->getMessage()]);
+                    }
                 }
             }
-            $this->saveRound($r + ['outcome' => $won ? 'player' : 'house', 'gameBox' => $box['boxId'], 'houseTxs' => $houseTxs]);
+            $r += ['choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId'], 'houseTxs' => $houseTxs];
+            $this->saveRound($r + ['outcome' => $won ? 'player' : 'house']);
             session()->remove('round');
-
-            return [
-                'coin'       => $r['side'],
-                'choice'     => $choice,
-                'won'        => $won,
-                'bet'        => $r['price'],
-                'secret'     => $r['secret'],
-                'answerHash' => $r['answerHash'],
-                'gameTx'     => $box['transactionId'],
-                'houseTxs'   => $houseTxs,
-                'claims'     => $won ? [$box] : [],
-            ];
+            return $this->result($r, $won, $won ? [$box] : []);
         });
+    }
+
+    /** The saved round if the house already withdrew its win (by reveal or by the settle cron), else null. */
+    private function houseSettled(string $answerHash): ?array
+    {
+        $saved = House::loadRound($answerHash);
+        return ($saved['outcome'] ?? null) === 'house' && ! empty($saved['houseTxs']) ? $saved : null;
+    }
+
+    /** Reveal response: the round with its secret, side and payout txs. */
+    private function result(array $r, bool $won, array $claims): array
+    {
+        return [
+            'coin'       => $r['side'],
+            'choice'     => $r['choice'],
+            'won'        => $won,
+            'bet'        => $r['price'],
+            'secret'     => $r['secret'],
+            'answerHash' => $r['answerHash'],
+            'gameTx'     => $r['gameTx'],
+            'houseTxs'   => $r['houseTxs'] ?? [],
+            'claims'     => $claims,
+        ];
     }
 
     private function api(callable $fn): ResponseInterface
@@ -253,31 +272,17 @@ class Game extends BaseController
         return 'unknown';
     }
 
-    /**
-     * Every round, secret included, goes to writable/rounds/<commitment>.json and is never deleted: with no timeout in
-     * the contract, a lost secret locks the game box for good. Owner-only file (it holds the secret).
-     */
-    /** The saved round (with secret and side) of this commitment. */
+    /** Secret + side of a round, from its file only (never from the session). */
     private function loadRound(string $answerHash): array
     {
-        $file = WRITEPATH . 'rounds/' . basename($answerHash) . '.json';
-        $r = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        $r = House::loadRound($answerHash);
         if (! isset($r['secret'], $r['side'])) throw new RuntimeException('round file missing for ' . $answerHash);
         return ['secret' => $r['secret'], 'side' => $r['side']];
     }
 
     private function saveRound(array $r): void
     {
-        $dir = WRITEPATH . 'rounds';
-        if (! is_dir($dir) && ! mkdir($dir, 0700, true) && ! is_dir($dir)) throw new RuntimeException('cannot create writable/rounds');
-        $file = "$dir/{$r['answerHash']}.json";
-        // merge into what is saved: callers holding the session copy (no secret) must never erase it
-        $saved = is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: []) : [];
-        $r = array_merge($saved, $r);
-        if (file_put_contents($file, json_encode($r + ['savedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX) === false) {
-            throw new RuntimeException('cannot save the round'); // no offer goes out unless its secret is on disk
-        }
-        chmod($file, 0600);
+        House::saveRound($r);
     }
 
     /** Runs bin/house-offer.mjs: game tx in both versions, house inputs signed. */
@@ -301,10 +306,9 @@ class Game extends BaseController
         return $data;
     }
 
-    /** ['ergoTree', 'address'] of the game contract; compiled once (it has no per-game constants). */
     private function contract(): array
     {
-        return cache()->remember('ergoflip_contract_' . md5(self::GAME_SCRIPT . $this->network()), 30 * 86400, fn () => $this->house()->compile(self::GAME_SCRIPT, array_map(fn ($v) => 'bytes:' . bin2hex($v), self::CONSTANTS)));
+        return House::contract();
     }
 
     private function house(): ErgoWallet
@@ -322,10 +326,9 @@ class Game extends BaseController
         return House::address();
     }
 
-    /** Value of a serialized Coll[Byte] register ("0e" + length + bytes) as a string. shortcut: 1-byte length only, enough for HEAD/TAIL. */
     private static function collBytes(string $hex): string
     {
-        return str_starts_with($hex, '0e') ? (string) hex2bin(substr($hex, 4)) : '';
+        return House::collBytes($hex);
     }
 
     private function network(): string

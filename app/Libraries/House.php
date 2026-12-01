@@ -39,4 +39,57 @@ final class House
     {
         return (int) env('GAME_MAX_BET', 1_000_000_000);
     }
+
+    /** ['ergoTree', 'address'] of the game contract (Game::GAME_SCRIPT), compiled once per network. */
+    public static function contract(): array
+    {
+        $script = \App\Controllers\Game::GAME_SCRIPT;
+        return cache()->remember('ergoflip_contract_' . md5($script . self::network()), 30 * 86400,
+            fn () => self::wallet()->compile($script, array_map(fn ($v) => 'bytes:' . bin2hex($v), \App\Controllers\Game::CONSTANTS)));
+    }
+
+    /** Value of a serialized Coll[Byte] register ("0e" + length + bytes) as a string. shortcut: 1-byte length only, enough for HEAD/TAIL. */
+    public static function collBytes(string $hex): string
+    {
+        return str_starts_with($hex, '0e') ? (string) hex2bin(substr($hex, 4)) : '';
+    }
+
+    /** House takes a game box it won: reveals side + secret in OUTPUTS(0).R4/R5. Returns the tx id. */
+    public static function withdraw(array $round, array $box): string
+    {
+        return self::wallet()->send(self::address(), (string) ($box['value'] - self::FEE), boxes: [$box['boxId']], regs: [
+            'R4' => 'bytes:' . bin2hex($round['side']),
+            'R5' => 'bytes:' . bin2hex($round['secret']),
+        ])['txId'];
+    }
+
+    /** The saved round file of a commitment (secret included), or null. */
+    public static function loadRound(string $answerHash): ?array
+    {
+        $file = WRITEPATH . 'rounds/' . basename($answerHash) . '.json';
+        return is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: null) : null;
+    }
+
+    /** All saved round files. */
+    public static function rounds(): array
+    {
+        return array_values(array_filter(array_map(fn ($f) => json_decode((string) file_get_contents($f), true), glob(WRITEPATH . 'rounds/*.json') ?: []), 'is_array'));
+    }
+
+    /**
+     * Every round, secret included, goes to writable/rounds/<commitment>.json and is never deleted: with no timeout in
+     * the contract, a lost secret locks the game box for good. Merged into what is saved (callers holding the session
+     * copy, without the secret, must never erase it). Owner-only file.
+     */
+    public static function saveRound(array $r): void
+    {
+        $dir = WRITEPATH . 'rounds';
+        if (! is_dir($dir) && ! mkdir($dir, 0700, true) && ! is_dir($dir)) throw new RuntimeException('cannot create writable/rounds');
+        $file = "$dir/{$r['answerHash']}.json";
+        $r = array_merge(self::loadRound($r['answerHash']) ?? [], $r);
+        if (file_put_contents($file, json_encode($r + ['savedAt' => date('c')], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX) === false) {
+            throw new RuntimeException('cannot save the round'); // no offer goes out unless its secret is on disk
+        }
+        chmod($file, 0600);
+    }
 }
