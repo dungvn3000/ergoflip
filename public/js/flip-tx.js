@@ -1,5 +1,5 @@
 // Player side of the one-box coin flip, with Fleet SDK; Nautilus signs.
-// Bare imports: the page maps them to esm.sh with an import map; tests map them to ergo_php's node_modules.
+// Bare imports: the page maps them to the self-hosted bundles in public/js/vendor (import map); Node resolves them from node_modules.
 import { TransactionBuilder, OutputBuilder, RECOMMENDED_MIN_FEE_VALUE } from "@fleet-sdk/core";
 import { SColl, SByte } from "@fleet-sdk/serializer";
 

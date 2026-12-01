@@ -127,3 +127,6 @@ _modules/*
 
 # ErgoFlip: saved rounds hold the house secrets
 /writable/rounds/
+
+# front-end build tooling (built files in public/ are committed)
+node_modules/

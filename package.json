@@ -1,0 +1,24 @@
+{
+  "name": "ergoflip-assets",
+  "private": true,
+  "description": "Builds the self-hosted front-end assets of ErgoFlip into public/ (CSS, vendor JS, fonts). The built files are committed: the server needs only PHP.",
+  "scripts": {
+    "build": "npm run build:css && npm run build:js && npm run build:fonts",
+    "build:css": "tailwindcss -i resources/css/app.css -o public/css/app.css --minify",
+    "build:js": "esbuild resources/js/alpine.js resources/js/fleet-core.js resources/js/fleet-serializer.js --bundle --format=esm --minify --outdir=public/js/vendor",
+    "build:fonts": "node resources/copy-fonts.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/press-start-2p": "5.3.0",
+    "@fontsource/vt323": "5.3.0",
+    "@tailwindcss/cli": "4.3.5",
+    "daisyui": "5.8.3",
+    "esbuild": "0.28.2",
+    "tailwindcss": "4.3.5"
+  },
+  "dependencies": {
+    "@fleet-sdk/core": "0.12.0",
+    "@fleet-sdk/serializer": "0.11.0",
+    "alpinejs": "3.14.9"
+  }
+}

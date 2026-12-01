@@ -18,9 +18,9 @@
     <script type="importmap">
     {
         "imports": {
-            "alpinejs": "https://esm.sh/alpinejs@3.14.9",
-            "@fleet-sdk/core": "https://esm.sh/@fleet-sdk/core@0.12.0",
-            "@fleet-sdk/serializer": "https://esm.sh/@fleet-sdk/serializer@0.11.0"
+            "alpinejs": "<?= base_url('js/vendor/alpine.js') ?>",
+            "@fleet-sdk/core": "<?= base_url('js/vendor/fleet-core.js') ?>",
+            "@fleet-sdk/serializer": "<?= base_url('js/vendor/fleet-serializer.js') ?>"
         }
     }
     </script>

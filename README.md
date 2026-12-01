@@ -84,6 +84,14 @@ THROTTLE_API_PER_MIN = 120             # per-IP limit on /api/state and /api/rev
 # app.baseURL = 'https://your-domain/' # needed for canonical URLs, sitemap and social cards
 ```
 
+Front-end assets (CSS, vendor JS, fonts) are self-hosted and committed in `public/`, so the server needs only PHP.
+After changing classes in the views or bumping a front-end package, rebuild them:
+
+```bash
+npm install
+npm run build        # public/css/app.css, public/js/vendor/*.js, public/fonts/*.woff2
+```
+
 Run locally:
 
 ```bash
@@ -161,6 +169,8 @@ node tests/e2e-fake-node.mjs
 | `bin/pixel-coin.php` | Draws the pixel-art coin faces |
 | `public/js/flip-tx.js` | Player side: completes an offer with Nautilus proofs, builds the claim |
 | `public/js/sfx.js` | Coin sounds (Web Audio) |
+| `resources/` | Sources of the built assets: `css/app.css` (Tailwind + daisyUI + fonts), `js/` vendor entries |
+| `public/css`, `public/js/vendor`, `public/fonts` | Built, self-hosted assets (`npm run build`) |
 | `writable/rounds/` | Saved rounds **including house secrets** (git-ignored, back it up) |
 | `tests/e2e-fake-node.mjs` | End-to-end test |
 
@@ -173,7 +183,8 @@ node tests/e2e-fake-node.mjs
 - [ ] `HOUSE_MNEMONIC` protected (file permissions or a secret manager); house wallet funded for `GAME_MAX_BET`
 - [ ] `writable/rounds/` backed up: a lost secret locks its game box for good
 - [ ] House wallet split into boxes (`php spark ergoflip:split`) and both cron entries installed (`ergoflip:settle`, `ergoflip:split --if-below`)
-- [ ] Use the compiled `ergo-wallet` binary; build Tailwind to a static CSS file instead of the CDN build
+- [ ] Use the compiled `ergo-wallet` binary
+- [ ] `npm run build` after any view/CSS change (built assets are committed; no CDN is used)
 
 ## Author
 
