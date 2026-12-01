@@ -15,7 +15,7 @@
             'image'               => base_url('img/og-banner.jpg'),
         ],
     ]) ?>
-    <script type="importmap">
+    <script type="importmap" {csp-script-nonce}>
     {
         "imports": {
             "alpinejs": "<?= base_url('js/vendor/alpine.js') ?>",
@@ -199,7 +199,7 @@
     <?= view('_footer') ?>
 </main>
 
-<script type="module">
+<script type="module" {csp-script-nonce}>
 import Alpine from "alpinejs";
 import { completeOffer, buildClaim, checkOffer, FEE } from "<?= base_url('js/flip-tx.js') ?>";
 import { play, unlock } from "<?= base_url('js/sfx.js') ?>";

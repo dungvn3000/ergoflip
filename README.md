@@ -92,6 +92,12 @@ npm install
 npm run build        # public/css/app.css, public/js/vendor/*.js, public/fonts/*.woff2
 ```
 
+A Content-Security-Policy is sent on every page (`Config\App::$CSPEnabled`, rules in `app/Config/ContentSecurityPolicy.php`):
+only same-origin scripts, styles, fonts, images and API calls; inline scripts carry the per-request nonce
+(`{csp-script-nonce}`); no framing (`frame-ancestors 'none'`), no plugins. `'unsafe-eval'` is allowed because Alpine's
+standard build evaluates `x-` attribute expressions with `new Function`. Adding any external resource means adding it
+there too.
+
 Run locally:
 
 ```bash

@@ -93,6 +93,20 @@ const play = async (round, choice) => {
 const page = (await call("/")).html;
 assert.match(page, /ErgoFlip/);
 csrf = JSON.parse(page.match(/const CSRF = ("[^"]*")/)[1]);
+// CSP: only the page's own scripts run (inline ones carry the per-request nonce), no framing
+{
+  const r = await fetch(base + "/");
+  const csp = r.headers.get("content-security-policy") ?? "";
+  const scriptSrc = csp.split(";").map((d) => d.trim()).find((d) => d.startsWith("script-src ")) ?? "";
+  const nonce = scriptSrc.match(/'nonce-([^']+)'/)?.[1];
+  assert.ok(nonce, `script-src has a nonce: ${csp}`);
+  assert.doesNotMatch(scriptSrc, /unsafe-inline|\*|https?:/, "no inline or third-party scripts allowed");
+  assert.match(csp, /frame-ancestors 'none'/);
+  assert.match(csp, /object-src 'none'/);
+  const html = await r.text();
+  const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>/g)].map((m) => m[0]);
+  assert.ok(inline.length >= 3 && inline.every((t) => t.includes(`nonce="${nonce}"`)), `every inline script carries the nonce: ${inline}`);
+}
 const st = await call("/api/state");
 assert.equal(st.network, "mainnet", JSON.stringify(st));
 assert.equal(st.round, null);

@@ -35,7 +35,7 @@ $author = ['@type' => 'Person', 'name' => 'dungvn3000', 'url' => 'https://x.com/
     <link rel="icon" type="image/png" href="<?= base_url('img/coin-head.png') ?>">
     <link rel="apple-touch-icon" href="<?= base_url('img/coin-head.png') ?>">
 <?php if (! empty($jsonld)): ?>
-    <script type="application/ld+json"><?= json_encode(['@context' => 'https://schema.org'] + $jsonld + ['author' => $author], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?></script>
+    <script type="application/ld+json" {csp-script-nonce}><?= json_encode(['@context' => 'https://schema.org'] + $jsonld + ['author' => $author], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?></script>
 <?php endif ?>
     <!-- everything self-hosted and pinned (package-lock.json): no CDN can change what runs on a page that asks Nautilus to sign.
          Rebuild after changing classes in the views: npm run build -->
