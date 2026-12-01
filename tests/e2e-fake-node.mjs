@@ -297,7 +297,7 @@ for (const o of [o1, o2]) assert.equal((await submit(complete(o.offers.TAIL))).o
 node.mine();
 last = await reveal();
 assert.equal(last.answerHash, o3.answerHash);
-assert.equal((await reveal()).status, 502, "slot cleared after the reveal");
+assert.equal((await reveal()).status, 409, "slot cleared after the reveal");
 
 console.log("bet change without cancel tx ok");
 
@@ -457,7 +457,7 @@ assert.equal(rr.secret, undefined, "game tx not in a block yet: no secret");
 // the claims list says nothing about a game still in the mempool, win or loss (no early result to act on)
 assert.equal((await other(`/api/claims?address=${encodeURIComponent(ergo.address)}`)).claims.filter((c) => c.answerHash === lost.answerHash).length, 0, "not listed before its block");
 node.mine();
-assert.equal((await other("/api/reveal", {})).status, 502, "that session has no game of its own");
+assert.equal((await other("/api/reveal", {})).status, 409, "that session has no game of its own");
 assert.equal((await other("/api/reveal", { answerHash: "zz" })).status, 400);
 assert.equal((await other("/api/reveal", { answerHash: "0".repeat(64) })).status, 400);
 rr = await other("/api/reveal", { answerHash: lost.answerHash });
@@ -654,7 +654,7 @@ console.log("rate limit ok");
   const { proc: php3, url: base3 } = await startPhp({ ERGO_CLI: "/nonexistent-dir/ergo-wallet.mjs" }, "server 3");
   const c3 = await freshClient(base3);
   const r = await c3("/api/start", { bet: "0.05", address: ergo.address });
-  assert.equal(r.status, 502, JSON.stringify(r));
+  assert.equal(r.status, 503, JSON.stringify(r));
   assert.equal(r.error, "Service temporarily unavailable, please try again");
   assert.doesNotMatch(JSON.stringify(r), /nonexistent|\/Users\/|node_modules|stderr|exit \d/, "no internal detail in the answer");
   assert.match((await c3("/api/start", { bet: "0.001", address: ergo.address })).error ?? "", /^Bet must be between/, "player-facing errors still shown");

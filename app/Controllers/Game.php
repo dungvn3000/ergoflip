@@ -350,11 +350,12 @@ class Game extends BaseController
         } catch (\InvalidArgumentException $e) {
             return $this->response->setStatusCode(400)->setJSON(['error' => $e->getMessage()]);
         } catch (PublicError $e) {
-            return $this->response->setStatusCode(502)->setJSON(['error' => $e->getMessage()]);
+            // not 502/504: Cloudflare replaces those bodies with its own error page, and the player would lose the message
+            return $this->response->setStatusCode(409)->setJSON(['error' => $e->getMessage()]);
         } catch (RuntimeException $e) {
             // may carry node output, server paths or config details: logged in full, never shown
             log_message('error', 'ergoflip: {msg}', ['msg' => $e->getMessage()]);
-            return $this->response->setStatusCode(502)->setJSON(['error' => 'Service temporarily unavailable, please try again']);
+            return $this->response->setStatusCode(503)->setJSON(['error' => 'Service temporarily unavailable, please try again']);
         } catch (\Throwable $e) {
             // anything else (warnings turned into ErrorException, type errors...) must never reach CodeIgniter's error
             // page: in development it dumps $_SERVER, which holds HOUSE_MNEMONIC from .env
