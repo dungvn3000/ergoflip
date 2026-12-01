@@ -343,7 +343,7 @@ class Game extends BaseController
     /** played = game box exists; open = house inputs still unspent (offer can still be taken); dead = otherwise. */
     /**
      * open = house inputs unspent; played = the game tx took them (maybe still reaching our node); dead = another tx
-     * took them; unknown = spent but the spender cannot be seen yet.
+     * took them (seen once it is in a block); unknown = spent, spender not in a block yet.
      * House inputs are checked BEFORE the game box: a game tx arriving between the two calls then reads as played,
      * never as dead (Nautilus submits through its own node, so ours sees the tx a moment later).
      */
@@ -355,9 +355,10 @@ class Game extends BaseController
         if ($this->gameBox($slot) !== null) return 'played';
         $ours = array_merge(...array_map(fn ($r) => array_values((array) $r['txIds']), $slot));
         foreach ($spent as $id) {
-            // pending spender from the mempool, else the confirmed one from the node's index (extra index needed)
-            $spender = $this->node("/transactions/unconfirmed/inputs/byBoxId/$id")['id'] ?? null;
-            $spender ??= $this->node("/blockchain/box/byId/$id")['spentTransactionId'] ?? null;
+            // who spent it, from the node's extra index: known once that tx is in a block. A spend still in the mempool
+            // cannot be attributed (the node's mempool input endpoint gives the input, not the spending tx id), so it
+            // stays unknown: callers keep waiting rather than guess
+            $spender = $this->node("/blockchain/box/byId/$id")['spentTransactionId'] ?? null;
             if ($spender !== null) return in_array($spender, $ours, true) ? 'played' : 'dead';
         }
         return 'unknown';
