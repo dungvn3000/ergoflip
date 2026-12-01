@@ -51,13 +51,13 @@ class Settle extends BaseCommand
         }
 
         $house = House::wallet();
-        // unspent game boxes by the tx that created them: only an offer tx's output counts, never a crafted box
-        $games = array_column($house->boxes(House::contract()['address']), null, 'transactionId');
         $settled = $waiting = 0;
         foreach ($todo as $r) {
-            $box = null;
-            foreach ((array) $r['txIds'] as $txId) $box ??= $games[$txId] ?? null;
-            if ($box === null) continue; // not played (open or abandoned offer), or already spent
+            $box = House::gameBoxOf($r); // by the ids its offer txs create: never a crafted box
+            if ($box === null) {
+                if (! isset($r['outcome'])) $this->retire($r);
+                continue; // not played (open or abandoned offer), or already spent
+            }
             if ($house->status($box['transactionId'])['status'] !== 'confirmed') continue; // wait for a block
 
             // re-read: the player's reveal may have recorded the outcome since this run started (it never withdraws)
@@ -84,6 +84,19 @@ class Settle extends BaseCommand
             }
         }
         CLI::write("Settled $settled house wins, $waiting player wins waiting for their claim" . ($resent ? ", re-sent $resent dropped withdraws." : '.'));
+    }
+
+    /**
+     * A round with no outcome and no game box: once its house box was spent in a block, it is over. Spent by one of its
+     * own offer txs -> played, and its box is gone without a recorded outcome: the player claimed it (through the claims
+     * list) -> 'player'. Spent by anything else -> the offer can never confirm -> 'expired'. Keeps the cron's to-do list
+     * from growing with every abandoned offer.
+     */
+    private function retire(array $r): void
+    {
+        $spender = House::node('/blockchain/box/byId/' . ($r['houseInputIds'][0] ?? ''))['spentTransactionId'] ?? null;
+        if ($spender === null) return; // house box unspent (offer still valid) or spent only in the mempool: decide later
+        House::saveRound(['answerHash' => $r['answerHash'], 'outcome' => in_array($spender, (array) $r['txIds'], true) ? 'player' : 'expired']);
     }
 
     /**

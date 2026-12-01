@@ -65,6 +65,31 @@ final class House
         return json_decode($body, true, 512, JSON_BIGINT_AS_STRING) ?? throw new RuntimeException("node bad JSON: $path");
     }
 
+    /** The box if it exists and nothing spends it, not even a pending tx (confirmed, or created in the mempool). */
+    public static function unspentBox(string $boxId): ?array
+    {
+        $box = self::node('/utxo/withPool/byId/' . $boxId);
+        if ($box === null) return null; // spent in a block (or never created)
+        return self::node('/transactions/unconfirmed/inputs/byBoxId/' . $boxId) === null ? $box : null;
+    }
+
+    /**
+     * The unspent game box of a round, looked up by the ids its offer txs would create: the cost does not depend on
+     * how many boxes sit at the (public) contract address, and a crafted box is never even read. Rounds saved before
+     * gameBoxIds existed fall back to one listing of the contract address per request.
+     */
+    public static function gameBoxOf(array $round): ?array
+    {
+        if (isset($round['gameBoxIds'])) {
+            foreach ((array) $round['gameBoxIds'] as $id) if ($box = self::unspentBox($id)) return $box;
+            return null;
+        }
+        static $legacy = null;
+        $legacy ??= array_column(self::wallet()->boxes(self::contract()['address']), null, 'transactionId');
+        foreach ((array) ($round['txIds'] ?? []) as $txId) if (isset($legacy[$txId])) return $legacy[$txId];
+        return null;
+    }
+
     /** House takes a game box it won: reveals side + secret in OUTPUTS(0).R4/R5. Returns the tx id. */
     public static function withdraw(array $round, array $box): string
     {

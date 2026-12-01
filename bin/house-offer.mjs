@@ -90,7 +90,8 @@ try {
     // Prover signs every input with the house key; only the house inputs' proofs are valid, the player's are blanked
     const signed = new Prover().signTransaction(unsigned, [key]);
     signed.inputs = signed.inputs.map((inp, n) => (playerIndexes.includes(n) ? { ...inp, spendingProof: { proofBytes: "", extension: {} } } : inp));
-    offers[choice] = { txId: signed.id, unsigned, signed, playerIndexes };
+    // gameBoxId: the game box this version would create (box ids derive from tx id + index): looked up directly later
+    offers[choice] = { txId: signed.id, gameBoxId: signed.outputs[0].boxId, unsigned, signed, playerIndexes };
   }
   process.stdout.write(json({ houseInputIds: picked.map((b) => b.boxId), offers }) + "\n");
 } catch (e) {

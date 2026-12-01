@@ -165,6 +165,7 @@ for (let i = 0; i < 4; i++) {
   assert.equal(HEAD.unsigned.inputs.length - HEAD.playerIndexes.length, 1, "one house box covers the bet: picked alone");
   assert.equal((await start()).answerHash, round.answerHash, "open offer is reused");
   const saved = JSON.parse(readFileSync(`${app}/writable/rounds/${round.answerHash}.json`, "utf8"));
+  assert.deepEqual(saved.gameBoxIds, { HEAD: HEAD.signed.outputs[0].boxId, TAIL: TAIL.signed.outputs[0].boxId }, "game box ids known before play");
   // the session (dumped by CI's debug toolbar in development) must never hold the result
   const sess = readFileSync(`${app}/writable/session/ci_session${jar.get("ci_session")}`, "utf8");
   assert.ok(!sess.includes(saved.secret) && !/"?side"?/.test(sess), "secret/side must not be in the session");
@@ -219,6 +220,12 @@ const crafted = new TransactionBuilder(await ergo.height()).from([spare])
 assert.ok((await submit(ergo.signAll(crafted))).ok);
 node.mine();
 assert.equal((await reveal()).pending, true, "crafted box must not trigger a reveal");
+// junk at the public contract address costs the server nothing: game boxes are looked up by id
+const junk = new TransactionBuilder(await ergo.height()).from([toBox(node.fund(playerKey.address.ergoTree, 500_000_000))])
+  .to(Array.from({ length: 25 }, () => new OutputBuilder(1_000_000n, gameAddress))).sendChangeTo(ergo.address).payFee(FEE).build().toEIP12Object();
+assert.ok((await submit(ergo.signAll(junk))).ok);
+node.mine();
+assert.ok((await unspent(gameAddress)).length >= 25, "junk boxes sit at the contract address");
 console.log("crafted game box ignored ok");
 
 // other bet: no cancel transaction (the house would pay a fee per call); the new offer spends the same house box,
@@ -282,6 +289,9 @@ await spark("ergoflip:settle"); // house wins revealed earlier wait for the cron
 node.mine();
 await spark("ergoflip:settle"); // and mark them settled
 node.mine();
+for (const o of [o1, o2]) { // offers of a bet change that can never confirm now: retired, the cron stops checking them
+  assert.equal(JSON.parse(readFileSync(`${app}/writable/rounds/${o.answerHash}.json`, "utf8")).outcome, "expired", "dead offer marked expired");
+}
 const seen = { house: 0, player: 0 };
 for (let i = 0; i < 3; i++) {
   const g = await start("0.02");

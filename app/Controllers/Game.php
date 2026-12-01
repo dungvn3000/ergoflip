@@ -113,7 +113,7 @@ class Game extends BaseController
                     // ones stay known (stale) so whichever the player submits is revealed and settled.
                     $stale = session('stale') ?? [];
                     if (count($stale) >= self::MAX_STALE) throw new RuntimeException('Too many bet changes: play your current offer or wait for it to expire');
-                    $stale[] = array_intersect_key($r, array_flip(['answerHash', 'txIds', 'houseInputIds', 'price', 'player']));
+                    $stale[] = array_intersect_key($r, array_flip(['answerHash', 'txIds', 'gameBoxIds', 'houseInputIds', 'price', 'player']));
                     session()->set('stale', $stale);
                     $reuse = $r['houseInputIds'];
                 } else {
@@ -144,6 +144,7 @@ class Game extends BaseController
                 'answerHash'    => $answerHash,
                 'houseInputIds' => $offer['houseInputIds'],
                 'txIds'         => array_map(fn ($o) => $o['txId'], $offer['offers']),
+                'gameBoxIds'    => array_map(fn ($o) => $o['gameBoxId'], $offer['offers']),
                 'offers'        => $offer['offersRaw'],
             ];
             $this->saveRound($r); // before the offer leaves the server: the secret must outlive the session
@@ -225,11 +226,9 @@ class Game extends BaseController
             if (! $mine) return ['claims' => []];
 
             $house = $this->house();
-            $games = array_column($house->boxes($this->contract()['address']), null, 'transactionId');
             $claims = [];
             foreach ($mine as $r) {
-                $box = null;
-                foreach ((array) $r['txIds'] as $txId) $box ??= $games[$txId] ?? null;
+                $box = House::gameBoxOf($r);
                 if ($box === null || self::collBytes($box['additionalRegisters']['R4'] ?? '') !== $r['side']) continue;
                 if ($house->status($box['transactionId'])['status'] !== 'confirmed') continue;
                 $claims[] = $this->result($r + ['choice' => $r['side'], 'gameTx' => $box['transactionId']], true, [$box]);
@@ -324,9 +323,7 @@ class Game extends BaseController
      */
     private function gameBox(array $slot): ?array
     {
-        foreach ($this->house()->boxes($this->contract()['address']) as $b) {
-            foreach ($slot as $r) if (in_array($b['transactionId'], $r['txIds'], true)) return [$r, $b];
-        }
+        foreach ($slot as $r) if ($box = House::gameBoxOf($r)) return [$r, $box];
         return null;
     }
 
