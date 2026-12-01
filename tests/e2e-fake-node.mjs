@@ -583,6 +583,30 @@ assert.match((await limited.json()).error, /Too many requests/);
 assert.equal((await fetch(`${base2}/api/state`, { headers: { cookie: cookie2 } })).status, 200, "other API calls have their own bucket");
 console.log("rate limit ok");
 
+// ---- the game tx takes only the player boxes it needs: no big box, no tokens dragged along
+{
+  const offerWith = (playerBoxes) => new Promise((ok) => {
+    const proc = spawn("node", [`${app}/bin/house-offer.mjs`], { env: { ...process.env, ERGO_MNEMONIC: house.mnemonic, ERGO_PHP_DIR: ergoPhp } });
+    let out = ""; proc.stdout.on("data", (d) => (out += d)); proc.on("close", () => ok(JSON.parse(out)));
+    unspent(house.address).then((houseBoxes) => proc.stdin.end(JSON.stringify({ height: 1000, network: "mainnet", houseBoxes, playerBoxes, gameAddress, price: "10000000", fee: String(fee), answerHash: "ab".repeat(32), playerAddress: owner.address })));
+  });
+  const owner = newWallet(); // a wallet of its own: real boxes on the fake node (Fleet checks box ids), never spent
+  const tree = ErgoAddress.fromBase58(owner.address).ergoTree;
+  const pbox = (erg, tokens = 0) => node.fund(tree, String(Math.round(erg * 1e9)), Array.from({ length: tokens }, (_, i) => ({ tokenId: (i + 1).toString(16).padStart(64, "c"), amount: "5" })));
+  const playerInputs = (o) => (o.offers ?? assert.fail(JSON.stringify(o))).HEAD.unsigned.inputs.filter((i) => i.ergoTree === tree).map((i) => i.boxId);
+  const big = pbox(1289, 2), small = pbox(0.0078), mid = pbox(0.05), mid2 = pbox(0.02), dust = pbox(0.005), dust2 = pbox(0.0045);
+  assert.deepEqual(playerInputs(await offerWith([small, big, mid, mid2])), [mid2.boxId], "the smallest token-free box that covers bet + fee alone");
+  assert.deepEqual(playerInputs(await offerWith([big, small, dust, dust2])).sort(), [small.boxId, dust.boxId].sort(), "token-free boxes combined, biggest first, before the token box");
+  const withTokens = await offerWith([big, small]);
+  assert.deepEqual(playerInputs(withTokens), [big.boxId], "the token box only when nothing else covers it (alone: it is enough)");
+  const change = withTokens.offers.HEAD.unsigned.outputs.find((o) => o.ergoTree === tree);
+  assert.equal(change.assets.length, 2, "its tokens come back in the change");
+  assert.match((await offerWith([small])).error ?? "", /not enough ERG/);
+  const o = await offerWith([mid2]);
+  assert.deepEqual(o.offers.HEAD.unsigned.inputs.map((i) => i.boxId), o.offers.TAIL.unsigned.inputs.map((i) => i.boxId), "both versions spend the same boxes");
+  console.log("player boxes picked sparingly ok");
+}
+
 // ---- an internal failure (here: the wallet CLI missing) is logged, never shown: no paths, no stderr
 {
   const { proc: php3, url: base3 } = await startPhp({ ERGO_CLI: "/nonexistent-dir/ergo-wallet.mjs" }, "server 3");

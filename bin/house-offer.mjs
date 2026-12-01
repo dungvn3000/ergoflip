@@ -58,6 +58,25 @@ try {
   }
   if (!fits(sum)) throw new Error("the house cannot cover this bet right now");
 
+  // player stake + fee: only the boxes needed, so a game tx neither drags the wallet's big box or tokens along (shown to
+  // anyone on the explorer, and locked while the tx is pending). Smallest token-free box that covers it alone; else
+  // token-free boxes, biggest first; tokens only when nothing else covers it (they then come back in the change).
+  // Change must be zero or a valid box, and a valid box whenever tokens ride along.
+  function pickPlayer(boxes, need) {
+    const val = (b) => BigInt(b.value);
+    const ok = (sum, tokens) => sum >= need && ((!tokens && sum === need) || sum - need >= SAFE_MIN_BOX_VALUE);
+    const plain = boxes.filter((b) => !b.assets?.length);
+    const single = plain.filter((b) => ok(val(b), false)).sort((a, b) => (val(a) < val(b) ? -1 : val(a) > val(b) ? 1 : 0));
+    if (single.length) return [single[0]];
+    for (const pool of [plain, boxes]) {
+      const out = []; let sum = 0n, tokens = false;
+      for (const b of [...pool].sort((a, b) => (val(b) > val(a) ? 1 : val(b) < val(a) ? -1 : 0))) {
+        out.push(b); sum += val(b); tokens ||= !!b.assets?.length;
+        if (ok(sum, tokens)) return out;
+      }
+    }
+    throw new Error("not enough ERG in your wallet for this bet + fee");
+  }
   const playerPk = ErgoAddress.fromBase58(p.playerAddress).getPublicKeys()[0];
   if (!playerPk) throw new Error("player address must be a regular wallet address (P2PK)");
   const regs = (choice) => ({
@@ -79,7 +98,7 @@ try {
       .toEIP12Object();
   };
 
-  const head = build("HEAD", [...picked, ...p.playerBoxes.map(box)], false);
+  const head = build("HEAD", [...picked, ...pickPlayer(p.playerBoxes, price + fee).map(box)], true);
   const tail = build("TAIL", head.inputs.map((i) => box(i)), true); // same inputs: only one version can confirm
   const offers = {};
   for (const [choice, unsigned] of [["HEAD", head], ["TAIL", tail]]) {
