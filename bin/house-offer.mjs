@@ -2,7 +2,7 @@
 // Both versions spend the same boxes, so at most one can ever confirm. The player completes one with Nautilus'
 // sign_tx_inputs and submits it: the house has signed before knowing the pick, so it cannot back out of a losing game.
 //
-// stdin:  {height, network, houseBoxes, playerBoxes, gameAddress, price, fee, answerHash, playerAddress}
+// stdin:  {height, network, houseBoxes, playerBoxes, gameAddress, price, fee, answerHash, playerAddress, reuseHouseBoxIds?}
 // env:    ERGO_MNEMONIC (house), ERGO_PASSPHRASE, ERGO_PHP_DIR (Fleet SDK comes from ergo_php's node_modules)
 // stdout: {houseInputIds, offers: {HEAD: {txId, unsigned, signed, playerIndexes}, TAIL: {...}}} or {error}
 // shortcut: lives here because the ergo_php CLI has no multi-party signing; move it into the CLI when it gets one.
@@ -15,6 +15,7 @@ const { ErgoHDKey, Prover } = await import(req.resolve("@fleet-sdk/wallet"));
 const { TransactionBuilder, OutputBuilder, ErgoAddress, Network, SAFE_MIN_BOX_VALUE } = await import(req.resolve("@fleet-sdk/core"));
 const { SColl, SByte, SSigmaProp, SGroupElement } = await import(req.resolve("@fleet-sdk/serializer"));
 
+const fail = (m) => { throw new Error(m); };
 const json = (o) => JSON.stringify(o, (_, v) => (typeof v === "bigint" ? String(v) : v));
 const hexOf = (s) => Buffer.from(s, "utf8").toString("hex");
 const box = (b) => ({ ...b, value: String(b.value), assets: (b.assets ?? []).map((t) => ({ tokenId: t.tokenId, amount: String(t.amount) })), additionalRegisters: Array.isArray(b.additionalRegisters) ? {} : b.additionalRegisters ?? {} });
@@ -35,7 +36,15 @@ try {
   const single = free.filter((b) => fits(BigInt(b.value)));
   const picked = [];
   let sum = 0n;
-  if (single.length) {
+  if (p.reuseHouseBoxIds?.length) {
+    // bet change: exactly the house boxes of the open offer, so the old and new offers exclude each other on chain
+    for (const id of p.reuseHouseBoxIds) {
+      const b = free.find((x) => x.boxId === id) ?? fail("your open offer's house box is gone, start a new game");
+      picked.push(box(b));
+      sum += BigInt(b.value);
+    }
+    if (!fits(sum)) throw new Error("your open offer's house box cannot cover this bet: play it or wait for it to expire");
+  } else if (single.length) {
     const b = single[randomInt(single.length)];
     picked.push(box(b));
     sum = BigInt(b.value);

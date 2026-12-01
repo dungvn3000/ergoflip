@@ -20,6 +20,7 @@ class Game extends BaseController
 {
     private const MIN_BET = 10_000_000;   // 0.01 ERG: pot minus fee must stay well above the 0.001 ERG box minimum
     private const FEE = 1_100_000;
+    private const MAX_STALE = 30;         // bet changes kept per session (each old offer stays valid until one confirms)
 
     // R4 player's pick, R5 house commitment, R6 house key, R7 player key; OUTPUTS(0).R4/R5 = revealed side + secret.
     // The side must be HEAD or TAIL, so the house cannot commit to a side nobody can ever match.
@@ -97,16 +98,24 @@ class Game extends BaseController
             }
 
             $house = $this->house();
+            $reuse = null;
             if ($r = $this->round()) {
-                $state = $this->roundState($r);
+                $state = $this->roundState($this->slot());
                 if ($state === 'played') throw new RuntimeException('Your last game is on chain, waiting for the result');
                 if ($state === 'unknown') throw new RuntimeException('Still checking your last offer on the node, try again in a minute');
                 if ($state === 'open') {
                     if ($r['player'] === $player && $r['price'] === $price) return $this->publicRound($r);
-                    // other bet: spend the house inputs back to the house so the old offer can never confirm
-                    $house->send(null, null, boxes: $r['houseInputIds']);
+                    // Other bet: no cancel transaction (it would cost the house a fee per call, an easy drain). The new
+                    // offer spends the same house boxes, so at most one offer of this session can ever confirm; the old
+                    // ones stay known (stale) so whichever the player submits is revealed and settled.
+                    $stale = session('stale') ?? [];
+                    if (count($stale) >= self::MAX_STALE) throw new RuntimeException('Too many bet changes: play your current offer or wait for it to expire');
+                    $stale[] = array_intersect_key($r, array_flip(['answerHash', 'txIds', 'houseInputIds', 'price', 'player']));
+                    session()->set('stale', $stale);
+                    $reuse = $r['houseInputIds'];
+                } else {
+                    $this->clearSlot(); // dead: its house boxes went elsewhere, none of its offers can confirm
                 }
-                session()->remove('round');
             }
 
             $side = random_int(0, 1) ? 'HEAD' : 'TAIL';
@@ -122,6 +131,7 @@ class Game extends BaseController
                 'fee'           => self::FEE,
                 'answerHash'    => $answerHash,
                 'playerAddress' => $player,
+                'reuseHouseBoxIds' => $reuse,
             ]);
             $r = [
                 'price'         => $price,
@@ -147,18 +157,20 @@ class Game extends BaseController
     public function reveal(): ResponseInterface
     {
         return $this->api(function () {
-            $r = $this->round() ?? throw new RuntimeException('No open game');
+            $slot = $this->slot() ?: throw new RuntimeException('No open game');
             // settled by `php spark ergoflip:settle` while the player was away: the house already took the box
-            if ($done = $this->houseSettled($r['answerHash'])) {
-                session()->remove('round');
-                return $this->result($done, false, []);
+            foreach ($slot as $r) {
+                if ($done = $this->houseSettled($r['answerHash'])) {
+                    $this->clearSlot();
+                    return $this->result($done, false, []);
+                }
             }
-            $box = $this->gameBox($r);
+            [$r, $box] = $this->gameBox($slot) ?? [null, null]; // whichever of the session's offers the player submitted
             if ($box === null) {
                 // open, played (tx still propagating to our node) or unknown: keep waiting, never forget the secret on a guess
-                if ($this->roundState($r) !== 'dead') return ['pending' => true];
-                $this->saveRound($r + ['outcome' => 'expired']);
-                session()->remove('round');
+                if ($this->roundState($slot) !== 'dead') return ['pending' => true];
+                foreach ($slot as $x) $this->saveRound($x + ['outcome' => 'expired']);
+                $this->clearSlot();
                 throw new RuntimeException('This offer expired (the house box was used elsewhere), start a new game');
             }
             $house = $this->house();
@@ -181,7 +193,7 @@ class Game extends BaseController
             }
             $r += ['choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId'], 'houseTxs' => $houseTxs];
             $this->saveRound($r + ['outcome' => $won ? 'player' : 'house']);
-            session()->remove('round');
+            $this->clearSlot(); // the other offers of the session spent the same house boxes: they can never confirm now
             return $this->result($r, $won, $won ? [$box] : []);
         });
     }
@@ -230,7 +242,7 @@ class Game extends BaseController
         $r = session('round');
         if ($r && (! isset($r['txIds']) || is_array($r['offers']))) {
             log_message('warning', 'ergoflip: dropped outdated round {hash}', ['hash' => $r['answerHash'] ?? '?']);
-            session()->remove('round');
+            session()->remove(['round', 'stale']);
             return null;
         }
         return $r;
@@ -243,10 +255,26 @@ class Game extends BaseController
     }
 
     /** The game box of this round: only an output of one of the two offer txs counts, never a box someone crafted. */
-    private function gameBox(array $r): ?array
+    /** All offers of this session that may still confirm: the stale ones, then the current one. They share house boxes. */
+    private function slot(): array
+    {
+        $r = $this->round();
+        return $r ? [...(session('stale') ?? []), $r] : [];
+    }
+
+    private function clearSlot(): void
+    {
+        session()->remove(['round', 'stale']);
+    }
+
+    /**
+     * [round, game box] for the offer of $slot the player submitted: only an output of one of its offer txs counts,
+     * never a box someone crafted. Null if none is on our node yet.
+     */
+    private function gameBox(array $slot): ?array
     {
         foreach ($this->house()->boxes($this->contract()['address']) as $b) {
-            if (in_array($b['transactionId'], $r['txIds'], true)) return $b;
+            foreach ($slot as $r) if (in_array($b['transactionId'], $r['txIds'], true)) return [$r, $b];
         }
         return null;
     }
@@ -258,16 +286,18 @@ class Game extends BaseController
      * House inputs are checked BEFORE the game box: a game tx arriving between the two calls then reads as played,
      * never as dead (Nautilus submits through its own node, so ours sees the tx a moment later).
      */
-    private function roundState(array $r): string
+    private function roundState(array $slot): string
     {
-        $spent = array_diff($r['houseInputIds'], array_column($this->house()->boxes($this->houseAddress()), 'boxId'));
+        $current = end($slot); // every offer of the slot spends these same house boxes
+        $spent = array_diff($current['houseInputIds'], array_column($this->house()->boxes($this->houseAddress()), 'boxId'));
         if (! $spent) return 'open';
-        if ($this->gameBox($r) !== null) return 'played';
+        if ($this->gameBox($slot) !== null) return 'played';
+        $ours = array_merge(...array_map(fn ($r) => array_values((array) $r['txIds']), $slot));
         foreach ($spent as $id) {
             // pending spender from the mempool, else the confirmed one from the node's index (extra index needed)
             $spender = $this->node("/transactions/unconfirmed/inputs/byBoxId/$id")['id'] ?? null;
             $spender ??= $this->node("/blockchain/box/byId/$id")['spentTransactionId'] ?? null;
-            if ($spender !== null) return in_array($spender, $r['txIds'], true) ? 'played' : 'dead';
+            if ($spender !== null) return in_array($spender, $ours, true) ? 'played' : 'dead';
         }
         return 'unknown';
     }

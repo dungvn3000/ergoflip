@@ -176,17 +176,37 @@ node.mine();
 assert.equal((await reveal()).pending, true, "crafted box must not trigger a reveal");
 console.log("crafted game box ignored ok");
 
-// other bet: the old offer is cancelled (house inputs spent back) and can no longer be submitted
+// other bet: no cancel transaction (the house would pay a fee per call); the new offer spends the same house box,
+// the old one stays valid and known, so whichever the player submits is settled and the other can never confirm
+const houseIn = (o) => o.offers.HEAD.unsigned.inputs.filter((_, n) => !o.offers.HEAD.playerIndexes.includes(n)).map((i) => i.boxId);
+let pool0 = node.mempool.length;
 const fresh = await start("0.02");
 assert.equal(fresh.status, 200, JSON.stringify(fresh));
 assert.notEqual(fresh.answerHash, round.answerHash);
+assert.equal(node.mempool.length, pool0, "bet change sends no transaction: the house pays nothing");
+assert.deepEqual(houseIn(fresh), houseIn(round), "the new offer reuses the open offer's house box");
+assert.equal((await start("0.02")).answerHash, fresh.answerHash, "same bet: current offer reused");
+await play(round, "TAIL"); // the player submits the OLD offer
+assert.equal((await submit(complete(fresh.offers.HEAD))).ok, false, "the new offer can no longer confirm");
 node.mine();
-assert.equal((await submit(complete(round.offers.HEAD))).ok, false, "cancelled offer must not confirm");
-await play(fresh, "TAIL");
-node.mine();
-const last = await reveal();
+let last = await reveal();
 assert.equal(last.status, 200, JSON.stringify(last));
-console.log(`bet change cancels the old offer ok (last round ${last.won ? "won" : "lost"})`);
+assert.equal(last.answerHash, round.answerHash, "the old offer the player submitted is the one settled");
+assert.equal(Number(last.bet), BET);
+// several bet changes, then the newest offer is played
+node.mine();
+const o1 = await start("0.01"), o2 = await start("0.02"), o3 = await start("0.03");
+assert.equal(new Set([o1, o2, o3].map((o) => houseIn(o).join())).size, 1, "all offers of the session share the house box");
+pool0 = node.mempool.length;
+await play(o3, "HEAD");
+assert.equal(node.mempool.length, pool0 + 1);
+for (const o of [o1, o2]) assert.equal((await submit(complete(o.offers.TAIL))).ok, false, "older offers are dead once one confirms");
+node.mine();
+last = await reveal();
+assert.equal(last.answerHash, o3.answerHash);
+assert.equal((await reveal()).status, 502, "slot cleared after the reveal");
+
+console.log("bet change without cancel tx ok");
 
 // ---- php spark ergoflip:split: equal boxes in one tx, the box of an open offer left alone
 node.mine();

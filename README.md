@@ -136,7 +136,8 @@ version), use absolute paths, e.g. `/usr/bin/php`, and set `NODE_BIN` / `ERGO_CL
 
 End-to-end test against ergo_php's fake node (every transaction is verified with sigmastate; no network, no real ERG).
 It starts the app, plays several rounds as house and player, and checks balances, the contract, CSRF, crafted boxes,
-offer cancellation, `ergoflip:split`, `ergoflip:settle`, and that secrets never reach the session:
+bet changes (no cancel transaction, old offers stay settleable), `ergoflip:split`, `ergoflip:settle`, and that secrets
+never reach the session:
 
 ```bash
 node tests/e2e-fake-node.mjs
