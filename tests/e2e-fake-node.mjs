@@ -277,6 +277,56 @@ for (let i = 0; i < 3; i++) {
 }
 console.log(`ergoflip:settle ok (${seen.house} house wins taken by cron, ${seen.player} player wins left for the claim)`);
 
+// ---- results without the session: by commitment (expired session, lost response, other device), claims by address
+async function freshClient(baseUrl = base) {
+  const jar2 = new Map();
+  let tok = "";
+  const c = async (path, body) => {
+    const r = await fetch(baseUrl + path, {
+      method: body ? "POST" : "GET",
+      headers: { cookie: [...jar2].map(([k, v]) => `${k}=${v}`).join("; "), "Content-Type": "application/json", "X-CSRF-TOKEN": tok, "X-Requested-With": "XMLHttpRequest" },
+      body: body && JSON.stringify(body),
+    });
+    for (const ck of r.headers.getSetCookie()) { const [kv] = ck.split(";"); const i = kv.indexOf("="); jar2.set(kv.slice(0, i), kv.slice(i + 1)); }
+    const text = await r.text();
+    try { return { status: r.status, ...JSON.parse(text) }; } catch { return { status: r.status, html: text }; }
+  };
+  tok = JSON.parse((await c("/")).html.match(/const CSRF = ("[^"]*")/)[1]);
+  return c;
+}
+node.mine();
+const lost = await start("0.02");
+const other = await freshClient(); // another browser/device: no session for this game
+let rr = await other("/api/reveal", { answerHash: lost.answerHash });
+assert.deepEqual([rr.pending, rr.open, rr.secret], [true, true, undefined], "not played: no secret");
+await play(lost, "TAIL");
+rr = await other("/api/reveal", { answerHash: lost.answerHash });
+assert.equal(rr.pending, true);
+assert.equal(rr.secret, undefined, "game tx not in a block yet: no secret");
+node.mine();
+assert.equal((await other("/api/reveal", {})).status, 502, "that session has no game of its own");
+assert.equal((await other("/api/reveal", { answerHash: "zz" })).status, 400);
+assert.equal((await other("/api/reveal", { answerHash: "0".repeat(64) })).status, 400);
+rr = await other("/api/reveal", { answerHash: lost.answerHash });
+assert.equal(rr.status, 200, JSON.stringify(rr));
+assert.equal(rr.answerHash, lost.answerHash);
+const listed = async () => (await other(`/api/claims?address=${encodeURIComponent(ergo.address)}`)).claims.filter((c) => c.answerHash === lost.answerHash);
+if (rr.won) {
+  const [c] = await listed();
+  assert.ok(c && c.secret === rr.secret && c.claims.length === 1, "the win is listed for the player's address, with its secret");
+  assert.ok((await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: c.claims[0], to: ergo.address, side: c.coin, secret: c.secret })))).ok);
+  node.mine();
+  assert.equal((await listed()).length, 0, "claimed: no longer listed");
+  const again = await other("/api/reveal", { answerHash: lost.answerHash });
+  assert.deepEqual([again.won, again.claimed, again.claims.length], [true, true, 0], "claimed game: result, nothing left to claim");
+} else {
+  assert.equal(rr.houseTxs.length, 1, "house took it");
+  assert.equal((await listed()).length, 0, "house wins are never listed");
+}
+assert.equal((await reveal()).status, 200, "the original session gets the same result afterwards");
+assert.equal((await other(`/api/claims?address=nope`)).status, 400);
+console.log(`results without the session ok (${rr.won ? "player won, claimed via the address list" : "house won"})`);
+
 // ---- per-IP rate limit: a second server with start limited to 3 per minute
 const port2 = port + 1;
 const php2 = spawn("php", ["-d", "variables_order=EGPCS", "-S", `127.0.0.1:${port2}`, "-t", "public", "public/index.php"], { cwd: app, env: { ...appEnv, THROTTLE_START_PER_MIN: "3", THROTTLE_API_PER_MIN: "0" }, stdio: "ignore" });

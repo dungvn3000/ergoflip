@@ -12,4 +12,5 @@ $routes->group('api', static function ($routes) {
     $routes->get('state', 'Game::state', ['filter' => ['csrf', 'throttle:api']]);
     $routes->post('start', 'Game::start', ['filter' => ['csrf', 'throttle:start']]);
     $routes->post('reveal', 'Game::reveal', ['filter' => ['csrf', 'throttle:api']]);
+    $routes->get('claims', 'Game::claims', ['filter' => ['csrf', 'throttle:api']]);
 });

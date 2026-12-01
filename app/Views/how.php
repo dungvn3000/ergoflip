@@ -113,7 +113,7 @@ $explorer = static fn (string $kind, string $id): string => $network === 'testne
         <h2 class="font-pixel text-sm">GOOD TO KNOW</h2>
         <ul class="space-y-3 text-xl list-none">
             <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>No timeout.</strong> The contract has no deadline: a box nobody claims stays on chain until Ergo's storage rent eventually collects it (after about four years). There is no rush to claim, but do claim.</span></li>
-            <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>Your claim data lives in this browser.</strong> After a win the page keeps the secret in local storage until you claim; do not clear your browser data before pressing <span class="font-pixel text-xs">CLAIM PRIZE</span>.</span></li>
+            <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>Your wins follow your wallet.</strong> Connect the same Nautilus wallet on any device or browser and every unclaimed win shows up with its <span class="font-pixel text-xs">CLAIM PRIZE</span> button, even if you closed the page while waiting.</span></li>
             <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>Real money.</strong> This runs on Ergo <?= esc($network) ?>. Only bet what you are happy to lose.</span></li>
             <li class="flex gap-2"><?= icon('chevron-right', 'w-5 h-5 mt-1') ?><span><strong>Check it yourself.</strong> Every game in your history links to its transactions on the explorer, and the <em>secret</em> button shows the values to recompute the commitment.</span></li>
         </ul>

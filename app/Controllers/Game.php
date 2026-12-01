@@ -154,26 +154,45 @@ class Game extends BaseController
     }
 
     /**
-     * Once the game box is in a block: house wins -> the house takes it here; player wins -> secret + box go back so
-     * Nautilus signs the claim. Waiting for a block means the player can no longer swap in the other version.
+     * Result of a game once its game box is in a block: house wins -> the house takes it here; player wins -> secret +
+     * box go back so Nautilus signs the claim. Waiting for a block means the player can no longer swap in the other
+     * version. With {answerHash} it works without the session (expired session, lost response, another device):
+     * revealing then is harmless, since only the player's key (R7) can spend a box the player won.
      */
     public function reveal(): ResponseInterface
     {
         return $this->api(function () {
-            $slot = $this->slot() ?: throw new RuntimeException('No open game');
+            $hash = $this->request->getJsonVar('answerHash');
+            if ($hash !== null) {
+                if (! is_string($hash) || ! preg_match('/^[0-9a-f]{64}$/', $hash)) throw new \InvalidArgumentException('Invalid game id');
+                $saved = House::loadRound($hash) ?? throw new \InvalidArgumentException('Unknown game');
+                $slot = [array_diff_key($saved, array_flip(['secret', 'side']))]; // the secret is loaded only once the box is confirmed
+            } else {
+                $slot = $this->slot() ?: throw new RuntimeException('No open game');
+            }
             // settled by `php spark ergoflip:settle` while the player was away: the house already took the box
             foreach ($slot as $r) {
                 if ($done = $this->houseSettled($r['answerHash'])) {
-                    $this->clearSlot();
+                    $this->forgetInSession($r['answerHash']);
                     return $this->result($done, false, []);
                 }
             }
-            [$r, $box] = $this->gameBox($slot) ?? [null, null]; // whichever of the session's offers the player submitted
+            [$r, $box] = $this->gameBox($slot) ?? [null, null]; // whichever of the offers the player submitted
             if ($box === null) {
+                foreach ($slot as $x) {
+                    // a player win already claimed: its box is gone, the result stays
+                    $done = House::loadRound($x['answerHash']);
+                    if (($done['outcome'] ?? null) === 'player') {
+                        $this->forgetInSession($x['answerHash']);
+                        return $this->result($done, true, []) + ['claimed' => true];
+                    }
+                }
                 // open, played (tx still propagating to our node) or unknown: keep waiting, never forget the secret on a guess
-                if ($this->roundState($slot) !== 'dead') return ['pending' => true];
+                $state = $this->roundState($slot);
+                if ($state === 'open') return ['pending' => true, 'open' => true]; // not submitted (yet)
+                if ($state !== 'dead') return ['pending' => true];
                 foreach ($slot as $x) $this->saveRound($x + ['outcome' => 'expired']);
-                $this->clearSlot();
+                $this->forgetInSession(end($slot)['answerHash']);
                 throw new RuntimeException('This offer expired (the house box was used elsewhere), start a new game');
             }
             $house = $this->house();
@@ -196,8 +215,36 @@ class Game extends BaseController
             }
             $r += ['choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId'], 'houseTxs' => $houseTxs];
             $this->saveRound($r + ['outcome' => $won ? 'player' : 'house']);
-            $this->clearSlot(); // the other offers of the session spent the same house boxes: they can never confirm now
+            $this->forgetInSession($r['answerHash']); // the other offers of the session spent the same house boxes: dead now
             return $this->result($r, $won, $won ? [$box] : []);
+        });
+    }
+
+    /**
+     * Unclaimed wins of an address: every saved round of that player whose game box is in a block, unspent, and won
+     * by the player, with its secret. Lets the player claim from any device, whatever happened to the session or
+     * the browser storage. Safe to reveal: only the player's key (R7) can spend those boxes.
+     */
+    public function claims(): ResponseInterface
+    {
+        return $this->api(function () {
+            $address = $this->request->getGet('address');
+            if (! is_string($address) || ! ErgoWallet::isValidAddress($address, $this->network())) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            $mine = array_filter(House::rounds(), fn ($r) => ($r['player'] ?? null) === $address
+                && isset($r['txIds'], $r['secret'], $r['side']) && in_array($r['outcome'] ?? 'player', ['player'], true));
+            if (! $mine) return ['claims' => []];
+
+            $house = $this->house();
+            $games = array_column($house->boxes($this->contract()['address']), null, 'transactionId');
+            $claims = [];
+            foreach ($mine as $r) {
+                $box = null;
+                foreach ((array) $r['txIds'] as $txId) $box ??= $games[$txId] ?? null;
+                if ($box === null || self::collBytes($box['additionalRegisters']['R4'] ?? '') !== $r['side']) continue;
+                if ($house->status($box['transactionId'])['status'] !== 'confirmed') continue;
+                $claims[] = $this->result($r + ['choice' => $r['side'], 'gameTx' => $box['transactionId']], true, [$box]);
+            }
+            return ['claims' => $claims];
         });
     }
 
@@ -273,6 +320,12 @@ class Game extends BaseController
     private function clearSlot(): void
     {
         session()->remove(['round', 'stale']);
+    }
+
+    /** Clears the session's offers if this game is one of them (they share house boxes: settled or dead together). */
+    private function forgetInSession(string $answerHash): void
+    {
+        if (in_array($answerHash, array_column($this->slot(), 'answerHash'), true)) $this->clearSlot();
     }
 
     /**

@@ -218,7 +218,8 @@ Alpine.data('game', () => ({
         // reconnect after reload: Nautilus injects ergoConnector a moment after page scripts run, so wait for it
         for (let i = 0; i < 30 && !window.ergoConnector?.nautilus; i++) await new Promise((r) => setTimeout(r, 100));
         if (store.get('connected') || await window.ergoConnector?.nautilus?.isConnected?.()) await this.connect();
-        if (this.s.round && this.joined?.answerHash === this.s.round.answerHash) this.poll();
+        // a game submitted earlier (even from a lost session): ask for its result by its commitment
+        if (this.joined) this.poll();
     },
     play(name) { if (!this.muted) play(name).catch((e) => console.warn('[ergoflip] sound', e)); },
     toggleMute() { this.muted = !this.muted; store.set('muted', this.muted); if (!this.muted) { unlock(); this.play('land'); } },
@@ -259,7 +260,17 @@ Alpine.data('game', () => ({
             this.address = await ergo.get_change_address();
             this.balance = await ergo.get_balance();
             store.set('connected', true);
+            await this.loadClaims();
         });
+    },
+    // unclaimed wins of this wallet, found by the server from its round files: claimable from any device or browser
+    async loadClaims() {
+        if (this.claim || !this.address) return;
+        let claims = [];
+        try { ({ claims } = await this.api('claims?address=' + encodeURIComponent(this.address))); }
+        catch (e) { console.warn('[ergoflip] claims lookup', e); return; } // never blocks connecting the wallet
+        const c = claims[0];
+        if (c) { this.claim = { boxes: c.claims, side: c.coin, secret: c.secret, gameTx: c.gameTx }; store.set('claim', this.claim); }
     },
     refresh() { return this.run(async () => { this.balance = await ergo.get_balance(); this.s = await this.api('state'); }); },
 
@@ -284,9 +295,11 @@ Alpine.data('game', () => ({
             this.step = 'Sign the transaction in the Nautilus window (it may be behind your browser)…';
             // the house already signed its inputs of this version; Nautilus signs only the player's
             const mine = await ergo.sign_tx_inputs(offer.unsigned, offer.playerIndexes);
+            // remembered BEFORE submitting: a submit error does not prove the tx was not broadcast
+            this.joined = { answerHash: round.answerHash, choice };
+            store.set('joined', this.joined);
             this.step = 'Submitting the transaction…';
-            const txId = await ergo.submit_tx(completeOffer(offer, mine));
-            this.joined = { answerHash: round.answerHash, txId, choice };
+            this.joined = { ...this.joined, txId: await ergo.submit_tx(completeOffer(offer, mine)) };
             store.set('joined', this.joined);
         });
         if (this.joined?.answerHash === this.s.round?.answerHash) this.poll(); else this.step = '';
@@ -302,12 +315,16 @@ Alpine.data('game', () => ({
             this.step = `You picked${choice}. Waiting for a block (usually ~2 min, ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')} so far)…`;
         }, 1000);
         try {
-            for (;;) {
-                const res = await this.api('reveal', {});
+            for (let notPlayed = 0; ; ) {
+                const res = await this.api('reveal', this.joined ? { answerHash: this.joined.answerHash } : {});
                 if (!res.pending) { this.step = 'The house is revealing…'; return this.settle(res); }
+                // submit failed and the offer is still untouched after ~45 s: it was never broadcast, stop waiting
+                // (with a txId we keep waiting: our node may simply not have seen it yet)
+                notPlayed = res.open ? notPlayed + 1 : 0;
+                if (res.open && !this.joined?.txId && notPlayed >= 3) { this.joined = null; store.set('joined', null); return; }
                 await new Promise((r) => setTimeout(r, 15000));
             }
-        } catch (e) { this.error = e.message; this.s.round = null; } finally { clearInterval(tick); this.waiting = false; this.step = ''; }
+        } catch (e) { this.error = e.message; this.s.round = null; this.joined = null; store.set('joined', null); } finally { clearInterval(tick); this.waiting = false; this.step = ''; }
     },
 
     settle(res) {
@@ -315,8 +332,8 @@ Alpine.data('game', () => ({
         this.joined = null; store.set('joined', null);
         this.play('land'); this.play(res.won ? 'win' : 'lose');
         const entry = { ...res, payTxs: res.houseTxs, claims: undefined };
-        this.history = [entry, ...this.history].slice(0, 20); store.set('history', this.history);
-        if (res.won) {
+        if (!this.history.some((h) => h.gameTx === res.gameTx)) { this.history = [entry, ...this.history].slice(0, 20); store.set('history', this.history); }
+        if (res.won && res.claims.length) { // (already claimed: no box left to claim)
             // kept in localStorage until claimed: the secret is all the player needs to collect (no timeout, no rush)
             this.claim = { boxes: res.claims, side: res.coin, secret: res.secret, gameTx: res.gameTx };
             store.set('claim', this.claim); // the player presses CLAIM PRIZE when ready: no Nautilus window pops up by itself
@@ -334,6 +351,7 @@ Alpine.data('game', () => ({
             if (h) { h.payTxs = ids; store.set('history', this.history); }
             this.claim = null; store.set('claim', null);
             this.balance = await ergo.get_balance();
+            await this.loadClaims(); // more unclaimed wins of this wallet, if any
         });
         this.step = '';
     },
