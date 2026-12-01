@@ -115,7 +115,13 @@ withdraws that failed, re-sends a withdraw that dropped out of the mempool (node
 `settledAt` once its withdraw is in a block. Only one run at a time: an overlapping run exits. Without this cron the
 house never collects its wins.
 
+Run every `php spark ergoflip:*` command, cron or by hand, **as the web server's user** (e.g. `www-data`): round files
+and `writable/rounds/` are owner-only (0600 / 0700). Run as root, a command can create files or the folder owned by
+root, and the web app then fails to read or write them (`/api/start`, reveal). Install the cron in that user's crontab
+(`sudo crontab -u www-data -e`) and run manual commands with `sudo -u www-data php spark …`.
+
 ```cron
+# crontab of the web server user (sudo crontab -u www-data -e)
 # every 5 minutes: take the house wins (the only place the house withdraws)
 */5 * * * * cd /path/to/ergoflip && php spark ergoflip:settle >> writable/logs/settle.log 2>&1
 ```
@@ -200,7 +206,7 @@ node tests/e2e-fake-node.mjs
 - [ ] Behind a reverse proxy / CDN: set `Config\App::$proxyIPs` so rate limits see the client IP, not the proxy's
 - [ ] `HOUSE_MNEMONIC` protected (file permissions or a secret manager); house wallet funded for `GAME_MAX_BET`
 - [ ] `writable/rounds/` backed up: a lost secret locks its game box for good
-- [ ] House wallet split into boxes (`php spark ergoflip:split`) and both cron entries installed (`ergoflip:settle`, `ergoflip:split --if-below`)
+- [ ] House wallet split into boxes (`php spark ergoflip:split`) and both cron entries installed (`ergoflip:settle`, `ergoflip:split --if-below`) in the **web server user's** crontab; never run `php spark ergoflip:*` as root
 - [ ] Use the compiled `ergo-wallet` binary
 - [ ] `npm run check:assets` passes: the committed CSS/JS/fonts match their sources (run `npm run build` after any view/CSS change)
 
