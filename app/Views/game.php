@@ -263,14 +263,20 @@ Alpine.data('game', () => ({
             await this.loadClaims();
         });
     },
-    // unclaimed wins of this wallet, found by the server from its round files: claimable from any device or browser
+    // unclaimed wins of this wallet, found by the server from its round files: claimable from any device or browser.
+    // Also drops a stored claim the server no longer lists (claimed already, e.g. from another tab).
     async loadClaims() {
-        if (this.claim || !this.address) return;
+        if (!this.address) return;
         let claims = [];
         try { ({ claims } = await this.api('claims?address=' + encodeURIComponent(this.address))); }
         catch (e) { console.warn('[ergoflip] claims lookup', e); return; } // never blocks connecting the wallet
-        const c = claims[0];
-        if (c) { this.claim = { boxes: c.claims, side: c.coin, secret: c.secret, gameTx: c.gameTx }; store.set('claim', this.claim); }
+        // boxes claimed from this browser: our node may not have seen that claim yet and still list them
+        const done = store.get('claimedBoxes', []);
+        const open = claims.filter((c) => !c.claims.some((b) => done.includes(b.boxId)));
+        const listed = (ids) => open.some((c) => c.claims.some((b) => ids.includes(b.boxId)));
+        if (this.claim && !listed(this.claim.boxes.map((b) => b.boxId))) { this.claim = null; store.set('claim', null); }
+        const c = open[0];
+        if (!this.claim && c) { this.claim = { boxes: c.claims, side: c.coin, secret: c.secret, gameTx: c.gameTx }; store.set('claim', this.claim); }
     },
     refresh() { return this.run(async () => { this.balance = await ergo.get_balance(); this.s = await this.api('state'); }); },
 
@@ -349,6 +355,7 @@ Alpine.data('game', () => ({
             }
             const h = this.history.find((x) => x.gameTx === c.gameTx);
             if (h) { h.payTxs = ids; store.set('history', this.history); }
+            store.set('claimedBoxes', [...c.boxes.map((b) => b.boxId), ...store.get('claimedBoxes', [])].slice(0, 100));
             this.claim = null; store.set('claim', null);
             this.balance = await ergo.get_balance();
             await this.loadClaims(); // more unclaimed wins of this wallet, if any
