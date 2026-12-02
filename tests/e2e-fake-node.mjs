@@ -372,13 +372,16 @@ for (let i = 0; i < 3; i++) {
     assert.equal(node.mempool.length, pool, "nothing sent for a player win");
     const back = await reveal();
     assert.equal(back.won, true);
-    assert.ok((await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: back.claims[0], to: ergo.address, side: back.coin, secret: back.secret })))).ok);
+    const claim = await submit(ergo.signAll(buildClaim({ height: await ergo.height(), gameBox: back.claims[0], to: ergo.address, side: back.coin, secret: back.secret })));
+    assert.ok(claim.ok);
+    node.mine();
+    assert.match((await spark("ergoflip:settle")).out, /player claimed in tx/, "the cron records the claim");
+    assert.ok(JSON.parse(readFileSync(`${roundsDir}/${g.answerHash}.json`, "utf8")).claimTx, "claimTx saved for the stats page");
     seen.player++;
   }
   node.mine();
 }
 console.log(`ergoflip:settle ok (${seen.house} house wins taken by cron, ${seen.player} player wins left for the claim)`);
-
 // ---- a house withdraw that drops out of the mempool (node restart) is re-sent by the cron
 node.mine();
 let dropped = null;

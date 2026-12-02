@@ -20,7 +20,13 @@ final class House
         // NODE_BIN: absolute node path for cron, whose PATH may not have it (unused with the compiled ergo-wallet binary)
         // one per process: its node client keeps the connection to the node alive across calls
         static $wallet;
-        return $wallet ??= new ErgoWallet(env('ERGO_CLI') ?: throw new RuntimeException('ERGO_CLI is not set'), self::mnemonic(), self::network(), env('NODE_BIN', 'node'), env('ERGO_NODE_URL') ?: null);
+        return $wallet ??= new ErgoWallet(
+            env('ERGO_CLI') ?: throw new RuntimeException('ERGO_CLI is not set'),
+            self::mnemonic(),
+            self::network(),
+            env('NODE_BIN', 'node'),
+            env('ERGO_NODE_URL') ?: null,
+        );
     }
 
     public static function mnemonic(): string
@@ -31,7 +37,8 @@ final class House
     /** House address (index 0), cached: deriving it spawns the CLI. */
     public static function address(): string
     {
-        return cache()->remember('ergoflip_house_' . hash('sha256', self::mnemonic() . self::network()), 30 * 86400, fn () => self::wallet()->addresses()[0]['address']);
+        $key = 'ergoflip_house_' . hash('sha256', self::mnemonic() . self::network());
+        return cache()->remember($key, 30 * 86400, fn () => self::wallet()->addresses()[0]['address']);
     }
 
     public static function network(): string
@@ -158,6 +165,25 @@ final class House
         return is_file($file) ? (json_decode((string) file_get_contents($file), true) ?: null) : null;
     }
 
+    /** The player's pick. Old rounds have none saved: it follows from the outcome (two sides only). */
+    public static function choice(array $round): string
+    {
+        $won = ($round['outcome'] ?? null) === 'player';
+        return $round['choice'] ?? ($won ? $round['side'] : ($round['side'] === 'HEAD' ? 'TAIL' : 'HEAD'));
+    }
+
+    /**
+     * Id of the tx that spent the game box of a player win (the claim: the player's own tx, which the server never
+     * sees), from the node's extra index. Null while unclaimed or not in a block yet.
+     */
+    public static function claimTx(array $round): ?string
+    {
+        foreach (array_filter([$round['gameBox'] ?? null, ...array_values((array) ($round['gameBoxIds'] ?? []))]) as $box) {
+            if ($tx = self::node("/blockchain/box/byId/$box")['spentTransactionId'] ?? null) return $tx;
+        }
+        return null;
+    }
+
     /** True when a withdraw failed only because another tx already spends the box (someone else withdrew first). */
     public static function alreadySpending(RuntimeException $e): bool
     {
@@ -167,7 +193,8 @@ final class House
     /** All saved round files. */
     public static function rounds(): array
     {
-        return array_values(array_filter(array_map(fn ($f) => json_decode((string) file_get_contents($f), true), glob(self::roundsDir() . '/*.json') ?: []), 'is_array'));
+        $read = fn (string $file) => json_decode((string) file_get_contents($file), true);
+        return array_values(array_filter(array_map($read, glob(self::roundsDir() . '/*.json') ?: []), 'is_array'));
     }
 
     /**

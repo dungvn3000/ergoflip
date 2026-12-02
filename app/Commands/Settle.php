@@ -48,6 +48,7 @@ class Settle extends BaseCommand
     {
         $rounds = House::rounds();
         $resent = $this->watchWithdraws($rounds);
+        $this->recordClaims($rounds);
         // rounds still to settle: no outcome yet, or a house win whose withdraw failed
         $todo = array_filter($rounds, fn ($r) => isset($r['txIds'], $r['secret'], $r['side'])
             && (! isset($r['outcome']) || ($r['outcome'] === 'house' && empty($r['houseTxs']))));
@@ -97,7 +98,8 @@ class Settle extends BaseCommand
                 CLI::error("{$r['answerHash']}: settle skipped this run: {$e->getMessage()}");
             }
         }
-        CLI::write("Settled $settled house wins, $waiting player wins waiting for their claim" . ($resent ? ", re-sent $resent dropped withdraws" : '') . " ($open open offers skipped).");
+        $resentNote = $resent ? ", re-sent $resent dropped withdraws" : '';
+        CLI::write("Settled $settled house wins, $waiting player wins waiting for their claim$resentNote ($open open offers skipped).");
     }
 
     /**
@@ -147,7 +149,8 @@ class Settle extends BaseCommand
         $resent = 0;
         foreach ($rounds as $r) {
             try {
-                if (($r['outcome'] ?? null) !== 'house' || empty($r['houseTxs']) || isset($r['settledAt']) || ! isset($r['gameBox'], $r['secret'], $r['side'])) continue;
+                $sent = ($r['outcome'] ?? null) === 'house' && ! empty($r['houseTxs']) && ! isset($r['settledAt']);
+                if (! $sent || ! isset($r['gameBox'], $r['secret'], $r['side'])) continue;
                 $last = end($r['houseTxs']);
                 $status = $house->status($last, [$r['gameBox']]); // the game box is the withdraw's only input
                 if ($status['status'] === 'confirmed') {
@@ -155,7 +158,7 @@ class Settle extends BaseCommand
                     continue;
                 }
                 if ($status['status'] === 'conflict' && $status['spentBy'] !== null) { // spent in a block by another of ours
-                    House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c'), 'houseTxs' => array_values(array_unique([...$r['houseTxs'], $status['spentBy']]))]);
+                    House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c'), 'houseTxs' => [$status['spentBy']]]); // saveRound appends it
                     continue;
                 }
                 // pending, a pending spender (conflict), or the box not visible yet (not_found): wait for a later run
@@ -182,6 +185,26 @@ class Settle extends BaseCommand
     }
 
     /**
+     * Player wins without their claim tx yet (the payout link on the stats page): looked up on the node once the player
+     * has claimed, then kept in the round. An unclaimed win is asked about again each run (one node call; there are few).
+     */
+    private function recordClaims(array $rounds): void
+    {
+        foreach ($rounds as $r) {
+            if (($r['outcome'] ?? null) !== 'player' || isset($r['claimTx'])) continue;
+            try {
+                if ($tx = House::claimTx($r)) {
+                    House::saveRound(['answerHash' => $r['answerHash'], 'claimTx' => $tx]);
+                    CLI::write("{$r['answerHash']}: player claimed in tx $tx");
+                }
+            } catch (\Throwable $e) {
+                $this->failed++;
+                CLI::error("{$r['answerHash']}: claim lookup skipped this run: {$e->getMessage()}");
+            }
+        }
+    }
+
+    /**
      * Operator mails: one digest of the games settled since the last run (each round marked notifiedAt once its mail
      * went out, so a failed send is retried and nothing is sent twice), and a low-funds alert when the token-free house
      * boxes together cannot take a max bet (repeated at most every 6 hours while it lasts). The first run with notifications on only marks
@@ -204,7 +227,7 @@ class Settle extends BaseCommand
             $net = array_sum(array_map(fn ($r) => $r['outcome'] === 'player' ? -(int) $r['price'] : (int) $r['price'] - House::FEE, $settled));
             $lines = array_map(function ($r) {
                 $won = $r['outcome'] === 'player';
-                $pick = $r['choice'] ?? ($won ? $r['side'] : ($r['side'] === 'HEAD' ? 'TAIL' : 'HEAD'));
+                $pick = House::choice($r);
                 return sprintf("%s  %s ERG  pick %s / coin %s  player %s\n    game %s",
                     $won ? 'PLAYER WON' : 'HOUSE WON ', ErgoWallet::fromNano((string) $r['price']), $pick, $r['side'], $r['player'] ?? '?',
                     isset($r['gameTx']) ? Notifier::explorer('transactions', $r['gameTx']) : '-');

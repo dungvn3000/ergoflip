@@ -50,58 +50,52 @@ class Game extends BaseController
     /** Public game stats from the saved rounds (settled games only, no secrets). Cached for a minute. */
     public function stats(): string
     {
-        $stats = cache()->remember('ergoflip_stats', 60, function () {
-            $rounds = array_values(array_filter(House::rounds(), fn ($r) => in_array($r['outcome'] ?? null, ['player', 'house'], true) && isset($r['side'], $r['price'])));
-            usort($rounds, fn ($a, $b) => strcmp((string) ($b['savedAt'] ?? ''), (string) ($a['savedAt'] ?? '')));
-            $games = [];
-            foreach ($rounds as $i => $r) {
-                $won = $r['outcome'] === 'player';
-                // a player win is paid by the player's own claim tx, which the server never sees: it is the tx that
-                // spent the game box (node extra index). Looked up for the latest games only, then kept in the round.
-                if ($won && $i < 20 && ! isset($r['claimTx']) && ($r['claimTx'] = $this->claimTx($r))) {
-                    House::saveRound(['answerHash' => $r['answerHash'], 'claimTx' => $r['claimTx']]);
-                }
-                $games[] = [
-                    'at'     => $r['savedAt'] ?? null,
-                    'player' => $r['player'] ?? '',
-                    'bet'    => (int) $r['price'],
-                    'coin'   => $r['side'],
-                    // old rounds have no choice saved: it follows from the outcome (two sides only)
-                    'choice' => $r['choice'] ?? ($won ? $r['side'] : ($r['side'] === 'HEAD' ? 'TAIL' : 'HEAD')),
-                    'won'    => $won,
-                    'gameTx' => $r['gameTx'] ?? null,
-                    'payTx'  => $won ? ($r['claimTx'] ?? null) : (end($r['houseTxs']) ?: null),
-                ];
-            }
-            $count = count($games);
-            $playerWins = count(array_filter($games, fn ($g) => $g['won']));
-            $daily = [];
-            for ($d = 13; $d >= 0; $d--) $daily[gmdate('Y-m-d', strtotime("-$d days"))] = 0;
-            foreach ($games as $g) if (isset($daily[substr((string) $g['at'], 0, 10)])) $daily[substr($g['at'], 0, 10)]++;
-            return [
-                'games'      => $count,
-                'playerWins' => $playerWins,
-                'wagered'    => array_sum(array_column($games, 'bet')),
-                'players'    => count(array_unique(array_column($games, 'player'))),
-                // house view: a win nets the bet minus the withdraw fee (taken from the pot), a loss costs the bet
-                'houseNet'   => array_sum(array_map(fn ($g) => $g['won'] ? -$g['bet'] : $g['bet'] - House::FEE, $games)),
-                'coin'       => ['HEAD' => count(array_filter($games, fn ($g) => $g['coin'] === 'HEAD')), 'TAIL' => count(array_filter($games, fn ($g) => $g['coin'] === 'TAIL'))],
-                'biggestWin' => max([0, ...array_map(fn ($g) => $g['won'] ? 2 * $g['bet'] - House::FEE : 0, $games)]),
-                'daily'      => $daily,
-                'recent'     => array_slice($games, 0, 20),
-                'updated'    => gmdate('c'),
-            ];
-        });
+        $stats = cache()->remember('ergoflip_stats', 60, fn () => $this->summary($this->settledGames()));
         return view('stats', ['s' => $stats, 'network' => House::network()]);
     }
 
-    /** Id of the tx that spent the game box of a player win (the claim), or null while unclaimed / not in a block. */
-    private function claimTx(array $r): ?string
+    /** Settled games, newest first. Read only: the settle cron records the player's claim tx (payTx of a win). */
+    private function settledGames(): array
     {
-        foreach (array_filter([$r['gameBox'] ?? null, ...array_values((array) ($r['gameBoxIds'] ?? []))]) as $box) {
-            if ($tx = House::node("/blockchain/box/byId/$box")['spentTransactionId'] ?? null) return $tx;
+        $rounds = array_filter(House::rounds(), fn ($r) => in_array($r['outcome'] ?? null, ['player', 'house'], true)
+            && isset($r['side'], $r['price']));
+        usort($rounds, fn ($a, $b) => strcmp((string) ($b['savedAt'] ?? ''), (string) ($a['savedAt'] ?? '')));
+        return array_map(function ($r) {
+            $won = $r['outcome'] === 'player';
+            return [
+                'at'     => $r['savedAt'] ?? null,
+                'player' => $r['player'] ?? '',
+                'bet'    => (int) $r['price'],
+                'coin'   => $r['side'],
+                'choice' => House::choice($r),
+                'won'    => $won,
+                'gameTx' => $r['gameTx'] ?? null,
+                'payTx'  => $won ? ($r['claimTx'] ?? null) : (end($r['houseTxs']) ?: null),
+            ];
+        }, $rounds);
+    }
+
+    private function summary(array $games): array
+    {
+        $count = fn (callable $f) => count(array_filter($games, $f));
+        $daily = array_fill_keys(array_map(fn ($d) => gmdate('Y-m-d', strtotime("-$d days")), range(13, 0)), 0);
+        foreach ($games as $g) {
+            $day = substr((string) $g['at'], 0, 10);
+            if (isset($daily[$day])) $daily[$day]++;
         }
-        return null;
+        return [
+            'games'      => count($games),
+            'playerWins' => $count(fn ($g) => $g['won']),
+            'wagered'    => array_sum(array_column($games, 'bet')),
+            'players'    => count(array_unique(array_column($games, 'player'))),
+            // house view: a win nets the bet minus the withdraw fee (taken from the pot), a loss costs the bet
+            'houseNet'   => array_sum(array_map(fn ($g) => $g['won'] ? -$g['bet'] : $g['bet'] - House::FEE, $games)),
+            'coin'       => ['HEAD' => $count(fn ($g) => $g['coin'] === 'HEAD'), 'TAIL' => $count(fn ($g) => $g['coin'] === 'TAIL')],
+            'biggestWin' => max([0, ...array_map(fn ($g) => $g['won'] ? 2 * $g['bet'] - House::FEE : 0, $games)]),
+            'daily'      => $daily,
+            'recent'     => array_slice($games, 0, 20),
+            'updated'    => gmdate('c'),
+        ];
     }
 
     /** robots.txt: crawl the pages, not the JSON API; absolute sitemap URL from app.baseURL. */
@@ -151,7 +145,8 @@ class Game extends BaseController
             // untrusted JSON: anything but a string (an array, a number...) is rejected before any cast
             $player = $this->request->getJsonVar('address');
             $bet = $this->request->getJsonVar('bet');
-            if (! $this->isPlayerAddress($player = is_string($player) ? trim($player) : $player)) throw new BadRequest('Invalid wallet address for ' . House::network());
+            if (is_string($player)) $player = trim($player);
+            if (! $this->isPlayerAddress($player)) throw new BadRequest('Invalid wallet address for ' . House::network());
             // the wallet's other addresses (Nautilus spreads ERG over many): the bet may be paid from any of them.
             // Unauthenticated like the main one: listing someone else's address only yields an offer you cannot sign
             $wallet = $this->request->getJsonVar('addresses') ?? [];
@@ -393,7 +388,9 @@ class Game extends BaseController
         } catch (\Throwable $e) {
             // anything else (warnings turned into ErrorException, type errors...) must never reach CodeIgniter's error
             // page: in development it dumps $_SERVER, which holds HOUSE_MNEMONIC from .env
-            log_message('critical', 'ergoflip {class}: {msg} at {file}:{line}', ['class' => $e::class, 'msg' => $e->getMessage(), 'file' => $e->getFile(), 'line' => $e->getLine()]);
+            log_message('critical', 'ergoflip {class}: {msg} at {file}:{line}', [
+                'class' => $e::class, 'msg' => $e->getMessage(), 'file' => $e->getFile(), 'line' => $e->getLine(),
+            ]);
             return $this->response->setStatusCode(500)->setJSON(['error' => 'Internal error, please try again']);
         }
     }
@@ -523,7 +520,13 @@ class Game extends BaseController
             $tx = $built->txs[$n];
             if (! $tx->otherInputs) throw new NotEnoughErg();
             // gameBoxId: the game box this version would create (box ids derive from tx id + index): looked up directly later
-            $offers->$side = (object) ['txId' => $tx->txId, 'gameBoxId' => $tx->outputBoxIds[0], 'unsigned' => $tx->unsigned, 'signed' => $tx->signed, 'playerIndexes' => $tx->otherInputs];
+            $offers->$side = (object) [
+                'txId'          => $tx->txId,
+                'gameBoxId'     => $tx->outputBoxIds[0],
+                'unsigned'      => $tx->unsigned,
+                'signed'        => $tx->signed,
+                'playerIndexes' => $tx->otherInputs,
+            ];
         }
         return [
             'houseInputIds' => array_column($houseIn, 'boxId'),
