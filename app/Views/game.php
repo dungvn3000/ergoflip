@@ -93,7 +93,7 @@
             <template x-if="!s.round && !claim">
                 <div class="w-full max-w-sm space-y-4">
                     <label class="block text-left">
-                        <span class="uppercase">Bet (ERG)</span>
+                        <span class="flex justify-between"><span class="uppercase">Bet (ERG)</span><span class="opacity-70" x-show="s.maxBet" x-text="`min ${erg(s.minBet)} · max ${erg(s.maxBet)}`"></span></span>
                         <input type="number" class="input w-full rounded-none border-4 border-base-content font-pixel text-sm mt-1" x-model="bet" :min="erg(s.minBet)" :max="erg(s.maxBet)" step="0.01">
                     </label>
                     <button class="pixel-btn btn btn-primary btn-lg w-full" @click="start()" :disabled="busy">
