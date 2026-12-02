@@ -161,7 +161,7 @@ final class House
     /** True when a withdraw failed only because another tx already spends the box (someone else withdrew first). */
     public static function alreadySpending(RuntimeException $e): bool
     {
-        return str_contains($e->getMessage(), 'being spent by a pending tx');
+        return $e instanceof \ErgoWalletError && $e->reason === \ErgoWalletError::BOX_PENDING;
     }
 
     /** All saved round files. */

@@ -3,10 +3,12 @@
 namespace App\Controllers;
 
 use App\Libraries\BadRequest;
+use App\Libraries\NotEnoughErg;
 use App\Libraries\House;
 use App\Libraries\PublicError;
 use CodeIgniter\HTTP\ResponseInterface;
 use ErgoWallet;
+use ErgoWalletError;
 use RuntimeException;
 
 // ErgoWallet statics (isValidAddress, toNano) run before House is first touched, so load it here too
@@ -209,9 +211,9 @@ class Game extends BaseController
                     'playerAddress' => $player,
                     'reuseHouseBoxIds' => $reuse,
                 ]);
-            } catch (RuntimeException $e) {
+            } catch (NotEnoughErg $e) {
                 // only the newest boxes are read: many small ones may not add up; one box sent to yourself fixes it
-                if (str_contains($e->getMessage(), 'not enough ERG') && $truncated) {
+                if ($truncated) {
                     throw new PublicError('Your wallet has too many small boxes for this bet: send your whole balance to yourself in Nautilus (one box), then try again');
                 }
                 throw $e;
@@ -511,15 +513,15 @@ class Game extends BaseController
         try {
             // decoded as objects: the txs go to Nautilus as-is, empty maps (registers, extension) must stay {} and not []
             $built = House::wallet()->build([$spec('HEAD'), $spec('TAIL')], sign: true, objects: true);
-        } catch (RuntimeException $e) {
+        } catch (ErgoWalletError $e) {
             // the house stake is checked above, so Fleet's InsufficientInputs means the player's boxes miss bet + fee
-            if (str_starts_with($e->getMessage(), 'Insufficient inputs')) throw new PublicError('not enough ERG in your wallet for this bet + fee');
+            if ($e->reason === ErgoWalletError::INSUFFICIENT_INPUTS) throw new NotEnoughErg();
             throw $e;
         }
         $offers = new \stdClass();
         foreach (['HEAD', 'TAIL'] as $n => $side) {
             $tx = $built->txs[$n];
-            if (! $tx->otherInputs) throw new PublicError('not enough ERG in your wallet for this bet + fee');
+            if (! $tx->otherInputs) throw new NotEnoughErg();
             // gameBoxId: the game box this version would create (box ids derive from tx id + index): looked up directly later
             $offers->$side = (object) ['txId' => $tx->txId, 'gameBoxId' => $tx->outputBoxIds[0], 'unsigned' => $tx->unsigned, 'signed' => $tx->signed, 'playerIndexes' => $tx->otherInputs];
         }
@@ -581,7 +583,7 @@ class Game extends BaseController
                 if ($ok($sum, $tokens)) return $out;
             }
         }
-        throw new PublicError('not enough ERG in your wallet for this bet + fee');
+        throw new NotEnoughErg();
     }
 
     private static function total(array $boxes): int
