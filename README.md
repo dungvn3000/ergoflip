@@ -5,6 +5,11 @@ Players bet ERG from their [Nautilus](https://github.com/nautls/nautilus-wallet)
 
 ![ErgoFlip](public/img/og-banner.jpg)
 
+> **A demo of ErgoScript, not a casino.** ErgoFlip shows how a two-party game can be built on eUTXO, so the contract is
+> kept as simple as possible: one box, a few lines anyone can read. That is why one known gap is deliberately not
+> fixed: [front-running](#front-running-a-lesson-in-mev) while the game tx waits in the mempool. Closing it would make
+> the contract much bigger (a second commitment, a reveal step and a timeout branch). **Only play with small amounts.**
+
 ## How it works
 
 1. **New game**: the house picks a random side and a 128-bit secret, and shows only the commitment
@@ -110,7 +115,11 @@ the miners include first.
 the explorer to anyone. The code in this repo never does this (the server only withdraws house wins, see
 `app/Commands/Settle.php`), and it is open source, but a contract-level guarantee would be better than "trust the code".
 
-**Possible fixes** (not implemented yet, the game design may change):
+**Why it is not fixed.** ErgoFlip is a demo of ErgoScript, and its value is a contract simple enough to read in a
+minute (see [Game contract](#game-contract)). Every fix below makes that contract much bigger, so the gap is
+**deliberately left open** and documented instead. Only play with small amounts.
+
+**Possible fixes**, for a real-money version:
 - **Player commitment (two-sided commit-reveal):** R4 holds `blake2b256(salt ++ pick)` instead of the pick, and the
   player reveals it afterwards. The mempool then shows nothing useful. The cost is an extra step for the player and a
   timeout path (if the player loses and never reveals, the house must be able to take the box after a deadline).
