@@ -10,7 +10,7 @@ use RuntimeException;
 
 /**
  * Splits the house wallet into equal boxes in one transaction (one fee), so concurrent players get offers on different
- * boxes (bin/house-offer.mjs picks a random box that covers the bet). Boxes of offers made in the last hour are left
+ * boxes (Game::pickHouseBoxes picks a random box that covers the bet). Boxes of offers made in the last hour are left
  * alone, so players with an open offer are not cut off. With --if-below it only acts when few boxes can still cover
  * the max bet: meant for cron.
  */

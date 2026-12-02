@@ -1,4 +1,4 @@
-// End-to-end self-check of the one-box coin flip: real app (php -S) + ergo_php CLI + bin/house-offer.mjs (house) +
+// End-to-end self-check of the one-box coin flip: real app (php -S) + ergo_php CLI (`build --sign` for the house side) +
 // public/js/flip-tx.js (player) against ergo_php's fake node, which verifies every submitted tx with sigmastate.
 // Nautilus' sign_tx_inputs is stood in for by Fleet's Prover. No network, no real ERG.
 // Run: node tests/e2e-fake-node.mjs   (ERGO_PHP_DIR defaults to ../ergo_php)
@@ -614,25 +614,26 @@ console.log("rate limit ok");
 
 // ---- the game tx takes only the player boxes it needs: no big box, no tokens dragged along
 {
-  const offerWith = (playerBoxes) => new Promise((ok) => {
-    const proc = spawn("node", [`${app}/bin/house-offer.mjs`], { env: { ...process.env, ERGO_MNEMONIC: house.mnemonic, ERGO_PHP_DIR: ergoPhp } });
-    let out = ""; proc.stdout.on("data", (d) => (out += d)); proc.on("close", () => ok(JSON.parse(out)));
-    unspent(house.address).then((houseBoxes) => proc.stdin.end(JSON.stringify({ height: 1000, network: "mainnet", houseBoxes, playerBoxes, gameAddress, price: "10000000", fee: String(fee), answerHash: "ab".repeat(32), playerAddress: owner.address })));
-  });
-  const owner = newWallet(); // a wallet of its own: real boxes on the fake node (Fleet checks box ids), never spent
-  const tree = ErgoAddress.fromBase58(owner.address).ergoTree;
-  const pbox = (erg, tokens = 0) => node.fund(tree, String(Math.round(erg * 1e9)), Array.from({ length: tokens }, (_, i) => ({ tokenId: (i + 1).toString(16).padStart(64, "c"), amount: "5" })));
-  const playerInputs = (o) => (o.offers ?? assert.fail(JSON.stringify(o))).HEAD.unsigned.inputs.filter((i) => i.ergoTree === tree).map((i) => i.boxId);
-  const big = pbox(1289, 2), small = pbox(0.0078), mid = pbox(0.05), mid2 = pbox(0.02), dust = pbox(0.005), dust2 = pbox(0.0045);
-  assert.deepEqual(playerInputs(await offerWith([small, big, mid, mid2])), [mid2.boxId], "the smallest token-free box that covers bet + fee alone");
-  assert.deepEqual(playerInputs(await offerWith([big, small, dust, dust2])).sort(), [small.boxId, dust.boxId].sort(), "token-free boxes combined, biggest first, before the token box");
-  const withTokens = await offerWith([big, small]);
-  assert.deepEqual(playerInputs(withTokens), [big.boxId], "the token box only when nothing else covers it (alone: it is enough)");
-  const change = withTokens.offers.HEAD.unsigned.outputs.find((o) => o.ergoTree === tree);
-  assert.equal(change.assets.length, 2, "its tokens come back in the change");
-  assert.match((await offerWith([small])).error ?? "", /not enough ERG/);
-  const o = await offerWith([mid2]);
-  assert.deepEqual(o.offers.HEAD.unsigned.inputs.map((i) => i.boxId), o.offers.TAIL.unsigned.inputs.map((i) => i.boxId), "both versions spend the same boxes");
+  // a wallet of its own per case (real boxes on the fake node: Fleet checks box ids), offered through /api/start
+  const offerWith = async (make) => {
+    const owner = newWallet(), tree = ErgoAddress.fromBase58(owner.address).ergoTree;
+    const pbox = (erg, tokens = 0) => node.fund(tree, String(Math.round(erg * 1e9)), Array.from({ length: tokens }, (_, i) => ({ tokenId: (i + 1).toString(16).padStart(64, "c"), amount: "5" })));
+    const boxes = make(pbox);
+    const r = await (await freshClient())("/api/start", { bet: "0.01", address: owner.address });
+    return { r, boxes, tree, ids: r.offers ? r.offers.HEAD.unsigned.inputs.filter((i) => i.ergoTree === tree).map((i) => i.boxId).sort() : assert.fail(JSON.stringify(r)) };
+  };
+  const big = (pbox) => pbox(1289, 2);
+  let o = await offerWith((b) => [b(0.0078), big(b), b(0.05), b(0.02)]);
+  assert.deepEqual(o.ids, [o.boxes[3].boxId], "the smallest token-free box that covers bet + fee alone");
+  o = await offerWith((b) => [big(b), b(0.0078), b(0.005), b(0.0045)]);
+  assert.deepEqual(o.ids, [o.boxes[1].boxId, o.boxes[2].boxId].sort(), "token-free boxes combined, biggest first, before the token box");
+  o = await offerWith((b) => [big(b), b(0.0078)]);
+  assert.deepEqual(o.ids, [o.boxes[0].boxId], "the token box only when nothing else covers it (alone: it is enough)");
+  assert.equal(o.r.offers.HEAD.unsigned.outputs.find((x) => x.ergoTree === o.tree).assets.length, 2, "its tokens come back in the change");
+  assert.deepEqual(o.r.offers.HEAD.unsigned.inputs.map((i) => i.boxId), o.r.offers.TAIL.unsigned.inputs.map((i) => i.boxId), "both versions spend the same boxes");
+  const poor = newWallet();
+  node.fund(ErgoAddress.fromBase58(poor.address).ergoTree, "7800000");
+  assert.match((await (await freshClient())("/api/start", { bet: "0.01", address: poor.address })).error ?? "", /not enough ERG/);
   console.log("player boxes picked sparingly ok");
 }
 
