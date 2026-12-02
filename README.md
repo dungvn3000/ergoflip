@@ -19,7 +19,8 @@ Players bet ERG from their [Nautilus](https://github.com/nautls/nautilus-wallet)
 Why neither side can cheat:
 
 - The house cannot change its side: the contract only opens the box when secret + side match R5, and the side must be HEAD or TAIL.
-- The house cannot skip games it would lose: it signed both versions before the pick.
+- The house cannot skip games it would lose **once the game tx is in a block**: it signed both versions before the pick.
+  While the tx waits in the mempool there is a gap, see [Front-running](#front-running-a-lesson-in-mev).
 - The player cannot see the side early (only the hash) nor switch pick (both versions spend the same boxes; the house reveals only after a block).
 - Nobody can change the stakes: every signature covers the whole transaction.
 - The browser checks that both offers lock the bets in the published contract before signing.
@@ -56,14 +57,14 @@ each chain wins one of them.
 | Reentrancy (The DAO and many hacks since) | Contracts call each other mid-execution, so a callee can re-enter before state is updated | Not possible: a script only answers "may this box be spent?", and a box is spent exactly once |
 | Unlimited token approvals | `approve()` leaves a standing allowance; a hacked contract drains wallets | Tokens sit in the owner's boxes; spending them needs the owner's signature on that exact tx |
 | Knowing the outcome | Known only when the tx executes; state can change after signing; a failed tx still costs gas | Known in advance: inputs and outputs are fixed when signed, so the tx is valid as shown or rejected at no cost |
-| Front-running / MEV | Others insert txs before or around yours to change your result | Much harder: a tx spends the boxes it names, and nobody can slip in to change what it does |
+| Front-running / MEV | Others insert txs before or around yours to change your result | Nobody can change what your tx does, but whoever owns one of its inputs can still void it with a conflicting tx (see [Front-running](#front-running-a-lesson-in-mev)) |
 | Shared mutable state | One contract holds everyone's state; one bug hits all users | State lives in individual boxes; checking a box means reading that box's script |
 
 In ErgoFlip this means:
 - **One box, one rule.** Both stakes sit in one box. Only the matching side's key can spend it, and only after
   the secret is revealed. There is no balance table to corrupt and no withdraw function to re-enter.
 - **The house signs first.** The house signs its inputs for both versions before the player picks, so it cannot
-  back out of a game it is about to lose. Its signature covers every output, so the player cannot change the amounts.
+  back out of a game once it is in a block. Its signature covers every output, so the player cannot change the amounts.
 - **The player sees exactly what they sign.** `checkOffer` runs before Nautilus opens.
 - **Ids are known in advance.** Game boxes are looked up by ids computed before the tx is sent, so a box someone
   crafts at the contract address is ignored.
@@ -81,6 +82,43 @@ In ErgoFlip this means:
 - **Box contention:** a box is spent once, so concurrent offers on the same house box conflict. Hence
   `ergoflip:split` and random box picking.
 - **Shared-state dApps** (AMMs, lending) are harder to design.
+
+## Front-running: a lesson in MEV
+
+MEV is usually explained as bots sandwiching DEX swaps. Building this game showed a broader rule: **anyone who can see
+pending data and send a conflicting transaction has MEV power, including the "honest" party.** eUTXO stops others from
+changing what your transaction does; it does not stop the owner of one of its inputs from making it invalid.
+
+**The gap in ErgoFlip.** The game tx spends the house's stake box and the player's boxes. Before it is in a block:
+
+1. The house has already signed its stake for both HEAD and TAIL, so it cannot refuse to play.
+2. The player's tx sits in the mempool for about one block (~2 min), and **R4 shows the pick in plain sight**.
+3. The house knows its own side (it holds the secret), so it knows at once whether it is about to lose.
+4. It could then send a different tx spending **its own stake box** (back to itself, with a higher fee) and try to get
+   it mined first. A box can be spent once, so if that tx wins the race, the player's game tx becomes invalid.
+
+Nobody is robbed: the player's ERG never leaves their wallet. But the house could cancel only the games it would lose,
+so over many games the odds would quietly stop being 50/50. It is a race, not a sure thing: it depends on which tx
+the miners include first.
+
+**Who can and cannot do it.**
+- **The house can try**, because only it knows the side and only it can sign its stake box.
+- **The player cannot** turn it around: they do not know the side until the game box is in a block.
+- **Third parties cannot**: they can neither spend the house's box nor change the player's tx.
+
+**It leaves a trace.** A house stake box spent by anything other than its game tx while an offer was open is visible on
+the explorer to anyone. The code in this repo never does this (the server only withdraws house wins, see
+`app/Commands/Settle.php`), and it is open source, but a contract-level guarantee would be better than "trust the code".
+
+**Possible fixes** (not implemented yet, the game design may change):
+- **Player commitment (two-sided commit-reveal):** R4 holds `blake2b256(salt ++ pick)` instead of the pick, and the
+  player reveals it afterwards. The mempool then shows nothing useful. The cost is an extra step for the player and a
+  timeout path (if the player loses and never reveals, the house must be able to take the box after a deadline).
+- **Lock the house stake:** keep the house's stake boxes in a contract that, until a deadline, can only be spent into a
+  valid game box. The house can then no longer cancel a pending game. The cost is a more complex contract and wallet.
+- **Private submission** to miners hides the pick from the public mempool, but only moves the trust to the miner.
+
+Takeaways: guarantees start at the block, not at "sent"; and a commitment protects only the side that made it.
 
 ## Stack
 
