@@ -2,10 +2,12 @@
 
 namespace App\Libraries;
 
+use ErgoRegister;
 use ErgoWallet;
 use RuntimeException;
 
 require_once rtrim(env('ERGO_PHP_DIR', ROOTPATH . '../ergo_php'), '/') . '/php/ErgoWallet.php';
+require_once rtrim(env('ERGO_PHP_DIR', ROOTPATH . '../ergo_php'), '/') . '/php/ErgoRegister.php';
 
 /** The house wallet and game settings from .env, shared by the game controller and the spark commands. */
 final class House
@@ -53,17 +55,21 @@ final class House
     /** On-chain value of each side: R4 of the game box is a Byte (GAME_SCRIPT); the commitment hashes it as one byte. */
     public const SIDES = ['HEAD' => 1, 'TAIL' => 0];
 
-    /** Serialized Byte register of a side: "02" (type Byte) + the byte. */
+    /** Serialized R4 of a side ("0201" / "0200"): a Byte register. */
     public static function sideReg(string $side): string
     {
-        return sprintf('02%02x', self::SIDES[$side]);
+        return ErgoRegister::byte(self::SIDES[$side]);
     }
 
-    /** Side recorded in a serialized register: 'HEAD', 'TAIL', or '' for anything else. */
-    public static function side(string $hex): string
+    /** Side recorded in a node register (hex or {serializedValue}): 'HEAD', 'TAIL', or '' for anything else. */
+    public static function side(string|array $register): string
     {
-        foreach (self::SIDES as $s => $_) if ($hex === self::sideReg($s)) return $s;
-        return '';
+        try {
+            $r = ErgoRegister::decode($register);
+        } catch (\InvalidArgumentException) {
+            return ''; // not a Byte register at all: a box someone crafted
+        }
+        return $r['type'] === 'Byte' ? (string) array_search($r['value'], self::SIDES, true) : '';
     }
 
     /** GET on the Ergo node(s) of ERGO_NODE_URL (comma-separated = failover); null on 404. */

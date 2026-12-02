@@ -122,8 +122,7 @@ class Settle extends BaseCommand
             if ($box === null) continue; // the version that was not played
             $spentBy = $box['spentTransactionId'] ?? null;
             if ($spentBy === null) return; // the game box's spend is still pending: decide on a later run
-            $reg = $box['additionalRegisters']['R4'] ?? '';
-            $choice = House::side(is_array($reg) ? ($reg['serializedValue'] ?? '') : $reg);
+            $choice = House::side($box['additionalRegisters']['R4'] ?? ''); // the extra index API gives {serializedValue, ...}
             $base = ['answerHash' => $r['answerHash'], 'choice' => $choice, 'gameTx' => $spender, 'gameBox' => $id];
             House::saveRound($choice === $r['side']
                 ? $base + ['outcome' => 'player', 'claimTx' => $spentBy]
