@@ -119,6 +119,7 @@
                         <button class="pixel-btn btn h-auto py-4 flex-col gap-2 bg-base-100 hover:bg-warning" @click="flip('HEAD')" :disabled="busy"><img src="<?= base_url('img/coin-head.png') ?>" alt="" class="w-16 h-16">HEAD</button>
                         <button class="pixel-btn btn h-auto py-4 flex-col gap-2 bg-base-100 hover:bg-warning" @click="flip('TAIL')" :disabled="busy"><img src="<?= base_url('img/coin-tail.png') ?>" alt="" class="w-16 h-16">TAIL</button>
                     </div>
+                    <button class="btn btn-ghost w-full uppercase" x-show="!waiting" @click="cancel()" :disabled="busy">Cancel</button>
                 </div>
             </template>
 
@@ -308,6 +309,9 @@ Alpine.data('game', () => ({
         });
         this.starting = false; this.step = '';
     },
+
+    // walk away from this offer: nothing is sent on chain, the next NEW GAME gets a fresh one
+    cancel() { return this.run(async () => { await this.api('cancel', {}); this.s.round = null; }); },
 
     async flip(choice) {
         unlock(); // inside the click: browsers only start audio from a user gesture

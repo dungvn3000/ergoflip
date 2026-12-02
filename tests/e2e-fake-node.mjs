@@ -648,6 +648,18 @@ console.log("rate limit ok");
   assert.ok(again.answerHash && again.answerHash !== g.answerHash, `a new game starts: ${JSON.stringify(again)}`);
   console.log("lost round file dropped from the session ok");
 }
+{
+  const c = await freshClient();
+  const g = await c("/api/start", { bet: "0.02", address: ergo.address });
+  assert.equal((await c("/api/cancel", {})).status, 200);
+  assert.equal((await c("/api/state")).round, null, "a cancelled offer is gone from the session");
+  const again = await c("/api/start", { bet: "0.02", address: ergo.address });
+  assert.ok(again.answerHash && again.answerHash !== g.answerHash, "NEW GAME after cancel gets a fresh offer");
+  await play(again, "HEAD");
+  assert.match((await c("/api/cancel", {})).error ?? "", /already on chain/, "a played game cannot be cancelled");
+  node.mine();
+  console.log("cancel ok");
+}
 
 // ---- a wallet whose ERG sits on another address than its change address (Nautilus spreads funds over many)
 {

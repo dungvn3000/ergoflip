@@ -238,6 +238,24 @@ class Game extends BaseController
      * version. With {answerHash} it works without the session (expired session, lost response, another device):
      * revealing then is harmless, since only the player's key (R7) can spend a box the player won.
      */
+    /**
+     * The player walks away from an open offer: the session forgets it, so the next NEW GAME starts a fresh one. No
+     * cancel transaction (a fee per call would drain the house): the old offer stays valid until a later game spends
+     * its house box, and its round file lets the cron settle it if it is ever played.
+     */
+    public function cancel(): ResponseInterface
+    {
+        return $this->api(function () {
+            if ($slot = $this->slot()) {
+                $state = $this->roundState($slot);
+                if ($state === 'played') throw new PublicError('Your game is already on chain, waiting for the result');
+                if ($state === 'unknown') throw new PublicError('Still checking your offer on the node, try again in a minute');
+                $this->clearSlot();
+            }
+            return ['round' => null];
+        });
+    }
+
     public function reveal(): ResponseInterface
     {
         return $this->api(function () {
