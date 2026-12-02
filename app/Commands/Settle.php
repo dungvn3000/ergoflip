@@ -135,8 +135,10 @@ class Settle extends BaseCommand
     /**
      * House wins whose withdraw was sent but not seen in a block yet (no settledAt): a tx can drop out of the mempool
      * (node restart, eviction) and nothing else would ever send it again, leaving the box to storage rent.
-     *   last withdraw in a block, or the box spent by one of ours -> settledAt; still pending -> wait;
-     *   gone, and the box unspent with no pending spender      -> withdraw again (appended to houseTxs).
+     * ergo_php status() with the game box as input tells:
+     *   confirmed, or conflict with spentBy (the box spent in a block by one of ours) -> settledAt;
+     *   pending / conflict while pending / not_found (box not visible yet)            -> wait;
+     *   dropped (box unspent, nothing spending it)                                    -> withdraw again (appended to houseTxs).
      * A second withdraw can never double-pay: the box can be spent once. Returns how many were re-sent.
      */
     private function watchWithdraws(array $rounds): int
@@ -147,22 +149,20 @@ class Settle extends BaseCommand
             try {
                 if (($r['outcome'] ?? null) !== 'house' || empty($r['houseTxs']) || isset($r['settledAt']) || ! isset($r['gameBox'], $r['secret'], $r['side'])) continue;
                 $last = end($r['houseTxs']);
-                $status = $house->status($last)['status'];
-                if ($status === 'pending') continue;
-                if ($status === 'confirmed') {
+                $status = $house->status($last, [$r['gameBox']]); // the game box is the withdraw's only input
+                if ($status['status'] === 'confirmed') {
                     House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c')]);
                     continue;
                 }
-                // not_found: dropped. Re-send only if the box is still there and nothing is spending it
-                $box = House::node('/utxo/withPool/byId/' . $r['gameBox']);
-                if ($box === null) {
-                    $spender = House::node('/blockchain/box/byId/' . $r['gameBox'])['spentTransactionId'] ?? null;
-                    if ($spender !== null) {
-                        House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c'), 'houseTxs' => array_values(array_unique([...$r['houseTxs'], $spender]))]);
-                    }
-                    continue; // spent (recorded above) or not visible yet
+                if ($status['status'] === 'conflict' && $status['spentBy'] !== null) { // spent in a block by another of ours
+                    House::saveRound(['answerHash' => $r['answerHash'], 'settledAt' => date('c'), 'houseTxs' => array_values(array_unique([...$r['houseTxs'], $status['spentBy']]))]);
+                    continue;
                 }
-                if (House::node('/transactions/unconfirmed/inputs/byBoxId/' . $r['gameBox']) !== null) continue; // a pending tx spends it
+                // pending, a pending spender (conflict), or the box not visible yet (not_found): wait for a later run
+                if ($status['status'] !== 'dropped') continue;
+                // dropped: the box is unspent and nothing is spending it, re-send
+                $box = House::node('/utxo/withPool/byId/' . $r['gameBox']);
+                if ($box === null) continue; // spent in between: the next run sees it
                 try {
                     $tx = House::withdraw($r, $box);
                     House::saveRound(['answerHash' => $r['answerHash'], 'houseTxs' => [...$r['houseTxs'], $tx]]);
