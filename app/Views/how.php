@@ -50,6 +50,22 @@ $explorer = static fn (string $kind, string $id): string => $network === 'testne
     </section>
 
     <section class="pixel-box bg-base-100 p-6 space-y-4">
+        <h2 class="font-pixel text-sm">THE COIN</h2>
+        <div class="grid grid-cols-2 gap-4 text-center">
+            <div><img src="<?= base_url('img/coin-head.png') ?>" alt="HEAD side of the coin: the Ergo Σ logo" class="w-24 h-24 mx-auto">
+                <div class="font-pixel text-xs mt-2">HEAD</div>
+                <div class="text-xl">The Ergo <strong>Σ</strong> logo</div>
+                <div class="opacity-70">on chain: R4 = <code class="text-base">1</code></div></div>
+            <div><img src="<?= base_url('img/coin-tail.png') ?>" alt="TAIL side of the coin: the word ERG" class="w-24 h-24 mx-auto">
+                <div class="font-pixel text-xs mt-2">TAIL</div>
+                <div class="text-xl">The word <strong>ERG</strong></div>
+                <div class="opacity-70">on chain: R4 = <code class="text-base">0</code></div></div>
+        </div>
+        <p class="text-xl">In the game box, R4 is one byte: <code class="text-base">1</code> for HEAD, <code class="text-base">0</code> for TAIL
+            The explorer shows it as <code class="text-base">1</code> / <code class="text-base">0</code>; the raw register is <code class="text-base">0201</code> / <code class="text-base">0200</code> (type Byte + value).</p>
+    </section>
+
+    <section class="pixel-box bg-base-100 p-6 space-y-4">
         <h2 class="font-pixel text-sm">STEP BY STEP</h2>
         <ol class="space-y-4 text-xl">
             <li class="flex gap-4"><span class="font-pixel text-sm shrink-0">1</span>
@@ -60,7 +76,7 @@ $explorer = static fn (string $kind, string $id): string => $network === 'testne
                     and <strong>signs its own bet in both</strong> before you choose.</div></li>
             <li class="flex gap-4"><span class="font-pixel text-sm shrink-0">3</span>
                 <div><strong>Pick HEAD or TAIL.</strong> Nautilus signs only your inputs of that version and sends it. That single transaction
-                    puts both bets in one game box: <code class="text-base">2 × bet</code>, with R4 = your pick, R5 = the commitment,
+                    puts both bets in one game box: <code class="text-base">2 × bet</code>, with R4 = your pick (HEAD = 1, TAIL = 0), R5 = the commitment,
                     R6 = the house key, R7 = your key.</div></li>
             <li class="flex gap-4"><span class="font-pixel text-sm shrink-0">4</span>
                 <div><strong>Wait for a block</strong> (usually about 2 minutes). The house reveals only once the game box is confirmed.</div></li>
