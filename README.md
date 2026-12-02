@@ -113,7 +113,7 @@ CI_ENVIRONMENT = development          # production when live
 ERGO_PHP_DIR = /path/to/ergo_php
 ERGO_CLI = /path/to/ergo_php/ergo-wallet.mjs   # or the compiled binary ergo_php/dist/ergo-wallet
 ERGO_NETWORK = mainnet                 # or testnet
-ERGO_NODE_URL = https://sv1.erg.vn
+ERGO_NODE_URL = https://sv1.erg.vn     # several, comma-separated = failover (a node down or failing is skipped)
 HOUSE_MNEMONIC = "fifteen words ..."   # house wallet; create one with: node ergo-wallet.mjs new
 GAME_MAX_BET = 1000000000              # nanoERG (1 ERG); min bet is 0.01 ERG
 THROTTLE_START_PER_MIN = 10            # per-IP limit on /api/start (spawns node processes); 0 = off

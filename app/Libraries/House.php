@@ -16,7 +16,9 @@ final class House
     public static function wallet(): ErgoWallet
     {
         // NODE_BIN: absolute node path for cron, whose PATH may not have it (unused with the compiled ergo-wallet binary)
-        return new ErgoWallet(env('ERGO_CLI') ?: throw new RuntimeException('ERGO_CLI is not set'), self::mnemonic(), self::network(), env('NODE_BIN', 'node'), env('ERGO_NODE_URL') ?: null);
+        // one per process: its node client keeps the connection to the node alive across calls
+        static $wallet;
+        return $wallet ??= new ErgoWallet(env('ERGO_CLI') ?: throw new RuntimeException('ERGO_CLI is not set'), self::mnemonic(), self::network(), env('NODE_BIN', 'node'), env('ERGO_NODE_URL') ?: null);
     }
 
     public static function mnemonic(): string
@@ -64,17 +66,10 @@ final class House
         return '';
     }
 
-    /** GET (or POST with a JSON $post body) on the Ergo node (ERGO_NODE_URL); null on 404. */
-    public static function node(string $path, ?string $post = null): ?array
+    /** GET on the Ergo node(s) of ERGO_NODE_URL (comma-separated = failover); null on 404. */
+    public static function node(string $path): mixed
     {
-        $url = rtrim(env('ERGO_NODE_URL', 'https://sv1.erg.vn'), '/') . $path;
-        $http = ['ignore_errors' => true, 'timeout' => 15];
-        if ($post !== null) $http += ['method' => 'POST', 'header' => "Content-Type: application/json\r\n", 'content' => $post];
-        $body = @file_get_contents($url, false, stream_context_create(['http' => $http]));
-        $status = (int) (explode(' ', http_get_last_response_headers()[0] ?? '')[1] ?? 0);
-        if ($status === 404) return null;
-        if ($body === false || $status !== 200) throw new RuntimeException("node $status: $path");
-        return json_decode($body, true, 512, JSON_BIGINT_AS_STRING) ?? throw new RuntimeException("node bad JSON: $path");
+        return self::wallet()->node()->get($path);
     }
 
     /**
@@ -83,7 +78,7 @@ final class House
      */
     public static function recentBoxes(string $address, int $limit): array
     {
-        return self::node("/blockchain/box/unspent/byAddress?offset=0&limit=$limit&sortDirection=desc&includeUnconfirmed=true&excludeMempoolSpent=true", json_encode($address)) ?? [];
+        return self::wallet()->node()->boxes($address, $limit, newestFirst: true);
     }
 
     /** Whether one box can pay a max bet alone with a valid change (0 or at least MIN_BOX), tokens left alone. */
