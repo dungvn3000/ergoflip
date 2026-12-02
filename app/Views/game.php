@@ -47,9 +47,9 @@
         </div>
     </header>
 
-    <div role="alert" class="pixel-box alert alert-error" x-show="error">
+    <div role="alert" class="pixel-box alert alert-error bg-red-700 text-white text-lg" x-show="error">
         <span class="flex items-center gap-2"><?= icon('alert-triangle', 'w-6 h-6') ?><span x-text="error"></span></span>
-        <button class="btn btn-sm btn-ghost rounded-none" @click="error = ''" aria-label="Close"><?= icon('x') ?></button>
+        <button class="btn btn-sm btn-ghost rounded-none text-white" @click="error = ''" aria-label="Close"><?= icon('x') ?></button>
     </div>
 
     <!-- Wallet -->
@@ -92,9 +92,9 @@
 
             <template x-if="!s.round && !claim">
                 <div class="w-full max-w-sm space-y-4">
-                    <label class="block text-left">
-                        <span class="flex justify-between"><span class="uppercase">Bet (ERG)</span><span class="opacity-70" x-show="s.maxBet" x-text="`min ${erg(s.minBet)} · max ${erg(s.maxBet)}`"></span></span>
-                        <input type="number" class="input w-full rounded-none border-4 border-base-content font-pixel text-sm mt-1" x-model="bet" :min="erg(s.minBet)" :max="erg(s.maxBet)" step="0.01">
+                    <label class="block text-left" for="bet">
+                        <span class="flex justify-between"><span class="uppercase">Bet (ERG)</span><span x-show="s.maxBet"><button type="button" class="link" @click.prevent="bet = String(s.minBet / 1e9); error = ''" x-text="`min ${erg(s.minBet)}`" title="Bet the minimum"></button> <span class="opacity-70">·</span> <button type="button" class="link" @click.prevent="bet = String(s.maxBet / 1e9); error = ''" x-text="`max ${erg(s.maxBet)}`" title="Bet the maximum"></button></span></span>
+                        <input id="bet" @input="error = ''" type="number" class="input w-full rounded-none border-4 border-base-content font-pixel text-sm mt-1" x-model="bet" :min="erg(s.minBet)" :max="erg(s.maxBet)" step="0.01">
                     </label>
                     <button class="pixel-btn btn btn-primary btn-lg w-full" @click="start()" :disabled="busy">
                         <span class="loading loading-spinner" x-show="starting"></span> NEW GAME
@@ -305,6 +305,8 @@ Alpine.data('game', () => ({
         this.step = 'The house is picking a side and pre-signing its stake…';
         await this.run(async () => {
             this.last = null;
+            const v = Math.round(Number(this.bet) * 1e9); // checked here first: no server round trip for an out-of-range bet
+            if (!(v >= this.s.minBet && v <= this.s.maxBet)) throw new Error(`Bet must be between ${this.erg(this.s.minBet)} and ${this.erg(this.s.maxBet)} ERG`);
             this.s.round = await this.api('start', { bet: String(this.bet), address: this.address, addresses: this.addresses.length ? this.addresses : [this.address] });
         });
         this.starting = false; this.step = '';
