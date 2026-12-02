@@ -135,6 +135,14 @@ const noCsrf = await fetch(`${base}/api/start`, { method: "POST", headers: { "Co
 assert.notEqual(noCsrf.status, 200, "POST without CSRF token must fail");
 assert.equal((await call("/api/start", { bet: "0.05", address: "nope" })).status, 400, "bad address");
 assert.equal((await start("0.001")).status, 400, "bet below minimum");
+{
+  // P2PK only: a contract (P2S) address is refused before any node or CLI work
+  const p2s = await call("/api/start", { bet: "0.05", address: st.contract.address });
+  assert.equal(p2s.status, 400, JSON.stringify(p2s));
+  assert.match(p2s.error ?? "", /Invalid wallet address/);
+  const bad = await call("/api/start", { bet: "1.0000000001", address: ergo.address });
+  assert.deepEqual([bad.status, bad.error], [400, "Invalid bet"], "more than 9 decimals");
+}
 // an over-long "address" is refused at once (base58 decoding of 50 KB would hold a PHP worker for tens of seconds)
 {
   const t0 = Date.now();

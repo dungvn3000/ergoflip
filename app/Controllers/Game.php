@@ -2,6 +2,7 @@
 
 namespace App\Controllers;
 
+use App\Libraries\BadRequest;
 use App\Libraries\House;
 use App\Libraries\PublicError;
 use CodeIgniter\HTTP\ResponseInterface;
@@ -149,17 +150,21 @@ class Game extends BaseController
             // untrusted JSON: anything but a string (an array, a number...) is rejected before any cast
             $player = $this->request->getJsonVar('address');
             $bet = $this->request->getJsonVar('bet');
-            if (! $this->isPlayerAddress($player = is_string($player) ? trim($player) : $player)) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            if (! $this->isPlayerAddress($player = is_string($player) ? trim($player) : $player)) throw new BadRequest('Invalid wallet address for ' . $this->network());
             // the wallet's other addresses (Nautilus spreads ERG over many): the bet may be paid from any of them.
             // Unauthenticated like the main one: listing someone else's address only yields an offer you cannot sign
             $wallet = $this->request->getJsonVar('addresses') ?? [];
-            if (! is_array($wallet) || count($wallet) > self::MAX_WALLET_ADDRESSES) throw new \InvalidArgumentException('Invalid wallet addresses');
-            foreach ($wallet as $a) if (! $this->isPlayerAddress($a)) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            if (! is_array($wallet) || count($wallet) > self::MAX_WALLET_ADDRESSES) throw new BadRequest('Invalid wallet addresses');
+            foreach ($wallet as $a) if (! $this->isPlayerAddress($a)) throw new BadRequest('Invalid wallet address for ' . $this->network());
             $wallet = array_values(array_unique([$player, ...$wallet]));
-            if (! is_string($bet)) throw new \InvalidArgumentException('Invalid bet');
-            $price = (int) ErgoWallet::toNano($bet);
+            if (! is_string($bet)) throw new BadRequest('Invalid bet');
+            try {
+                $price = (int) ErgoWallet::toNano($bet);
+            } catch (\InvalidArgumentException) {
+                throw new BadRequest('Invalid bet'); // not a number, or more than 9 decimals
+            }
             if ($price < self::MIN_BET || $price > $this->maxBet()) {
-                throw new \InvalidArgumentException('Bet must be between ' . ErgoWallet::fromNano(self::MIN_BET) . ' and ' . ErgoWallet::fromNano($this->maxBet()) . ' ERG');
+                throw new BadRequest('Bet must be between ' . ErgoWallet::fromNano(self::MIN_BET) . ' and ' . ErgoWallet::fromNano($this->maxBet()) . ' ERG');
             }
 
             $house = $this->house();
@@ -261,8 +266,8 @@ class Game extends BaseController
         return $this->api(function () {
             $hash = $this->request->getJsonVar('answerHash');
             if ($hash !== null) {
-                if (! is_string($hash) || ! preg_match('/^[0-9a-f]{64}$/', $hash)) throw new \InvalidArgumentException('Invalid game id');
-                $saved = House::loadRound($hash) ?? throw new \InvalidArgumentException('Unknown game');
+                if (! is_string($hash) || ! preg_match('/^[0-9a-f]{64}$/', $hash)) throw new BadRequest('Invalid game id');
+                $saved = House::loadRound($hash) ?? throw new BadRequest('Unknown game');
                 $slot = [array_diff_key($saved, array_flip(['secret', 'side']))]; // the secret is loaded only once the box is confirmed
             } else {
                 $slot = $this->slot() ?: throw new PublicError('No open game');
@@ -313,7 +318,8 @@ class Game extends BaseController
      */
     private function isPlayerAddress(mixed $address): bool
     {
-        return is_string($address) && strlen($address) <= 64 && ErgoWallet::isValidAddress($address, $this->network());
+        // P2PK only: the game box pays a win to the player's key (R7), and Nautilus addresses are P2PK
+        return is_string($address) && strlen($address) <= 64 && ErgoWallet::publicKey($address, $this->network()) !== null;
     }
 
     /**
@@ -325,7 +331,7 @@ class Game extends BaseController
     {
         return $this->api(function () {
             $address = $this->request->getGet('address');
-            if (! $this->isPlayerAddress($address)) throw new \InvalidArgumentException('Invalid wallet address for ' . $this->network());
+            if (! $this->isPlayerAddress($address)) throw new BadRequest('Invalid wallet address for ' . $this->network());
             $mine = array_filter(House::rounds(), fn ($r) => ($r['player'] ?? null) === $address
                 && isset($r['txIds'], $r['secret'], $r['side']) && in_array($r['outcome'] ?? 'player', ['player'], true));
             if (! $mine) return ['claims' => []];
@@ -373,13 +379,14 @@ class Game extends BaseController
     {
         try {
             return $this->response->setJSON($fn());
-        } catch (\InvalidArgumentException $e) {
+        } catch (BadRequest $e) {
             return $this->response->setStatusCode(400)->setJSON(['error' => $e->getMessage()]);
         } catch (PublicError $e) {
             // not 502/504: Cloudflare replaces those bodies with its own error page, and the player would lose the message
             return $this->response->setStatusCode(409)->setJSON(['error' => $e->getMessage()]);
-        } catch (RuntimeException $e) {
-            // may carry node output, server paths or config details: logged in full, never shown
+        } catch (RuntimeException|\InvalidArgumentException $e) {
+            // may carry node output, server paths or config details (a library's InvalidArgumentException is not the
+            // player's fault: e.g. no ERGO_NODE_URL): logged in full, never shown
             log_message('error', 'ergoflip: {msg}', ['msg' => $e->getMessage()]);
             return $this->response->setStatusCode(503)->setJSON(['error' => 'Service temporarily unavailable, please try again']);
         } catch (\Throwable $e) {
@@ -515,7 +522,6 @@ class Game extends BaseController
         } catch (RuntimeException $e) {
             // the house stake is checked above, so Fleet's InsufficientInputs means the player's boxes miss bet + fee
             if (str_starts_with($e->getMessage(), 'Insufficient inputs')) throw new PublicError('not enough ERG in your wallet for this bet + fee');
-            if (str_starts_with($e->getMessage(), 'no public key in address')) throw new PublicError('player address must be a regular wallet address (P2PK)');
             throw $e;
         }
         $offers = new \stdClass();

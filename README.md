@@ -93,7 +93,7 @@ In ErgoFlip this means:
 ## Requirements
 
 - PHP 8.5+ with `ext-sodium` (blake2b) and `ext-gd` (only for `bin/pixel-coin.php`); `composer install` and Composer's platform check refuse older versions
-- Node.js 18+ (ergo_php CLI), or its compiled single-file binary
+- Node.js 22+ (ergo_php CLI; it refuses Node < 21, which would round token amounts above 2^53), or its compiled single-file binary. Debian 13 ships Node 20: use the NodeSource `node_22.x` repo
 - [ergo_php](https://github.com/dungvn3000/ergo_php) checked out next to this folder (`../ergo_php`), with `npm install` done
 - An Ergo node with the extra index enabled (`isExplorer = true`), default `https://sv1.erg.vn`
 - A funded **house wallet** (mnemonic), able to cover the max bet
