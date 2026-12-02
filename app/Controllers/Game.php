@@ -21,10 +21,9 @@ require_once rtrim(env('ERGO_PHP_DIR', ROOTPATH . '../ergo_php'), '/') . '/php/E
 class Game extends BaseController
 {
     private const MIN_BET = 10_000_000;   // 0.01 ERG: pot minus fee must stay well above the 0.001 ERG box minimum
-    private const FEE = 1_100_000;
     private const MAX_STALE = 30;
     private const MAX_WALLET_ADDRESSES = 20; // addresses of one wallet read for a bet (Nautilus' used addresses)
-    private const PLAYER_BOXES = 50;      // newest boxes of the player read for a bet (the address is not authenticated)         // bet changes kept per session (each old offer stays valid until one confirms)
+    private const PLAYER_BOXES = 50;      // newest boxes of the player read for a bet (the address is not authenticated)
 
     // R4 player's pick (Byte: HEAD = 1, TAIL = 0), R5 house commitment, R6 house key, R7 player key; OUTPUTS(0).R4/R5 = revealed side + secret.
     // The side must be HEAD or TAIL, so the house cannot commit to a side nobody can ever match.
@@ -83,15 +82,15 @@ class Game extends BaseController
                 'wagered'    => array_sum(array_column($games, 'bet')),
                 'players'    => count(array_unique(array_column($games, 'player'))),
                 // house view: a win nets the bet minus the withdraw fee (taken from the pot), a loss costs the bet
-                'houseNet'   => array_sum(array_map(fn ($g) => $g['won'] ? -$g['bet'] : $g['bet'] - self::FEE, $games)),
+                'houseNet'   => array_sum(array_map(fn ($g) => $g['won'] ? -$g['bet'] : $g['bet'] - House::FEE, $games)),
                 'coin'       => ['HEAD' => count(array_filter($games, fn ($g) => $g['coin'] === 'HEAD')), 'TAIL' => count(array_filter($games, fn ($g) => $g['coin'] === 'TAIL'))],
-                'biggestWin' => max([0, ...array_map(fn ($g) => $g['won'] ? 2 * $g['bet'] - self::FEE : 0, $games)]),
+                'biggestWin' => max([0, ...array_map(fn ($g) => $g['won'] ? 2 * $g['bet'] - House::FEE : 0, $games)]),
                 'daily'      => $daily,
                 'recent'     => array_slice($games, 0, 20),
                 'updated'    => gmdate('c'),
             ];
         });
-        return view('stats', ['s' => $stats, 'network' => $this->network()]);
+        return view('stats', ['s' => $stats, 'network' => House::network()]);
     }
 
     /** Id of the tx that spent the game box of a player win (the claim), or null while unclaimed / not in a block. */
@@ -123,23 +122,23 @@ class Game extends BaseController
     {
         return view('how', [
             'script'    => self::GAME_SCRIPT,
-            'contract'  => $this->contract(),
-            'network'   => $this->network(),
+            'contract'  => House::contract(),
+            'network'   => House::network(),
             'minBet'    => ErgoWallet::fromNano(self::MIN_BET),
-            'maxBet'    => ErgoWallet::fromNano($this->maxBet()),
-            'fee'       => ErgoWallet::fromNano(self::FEE),
+            'maxBet'    => ErgoWallet::fromNano(House::maxBet()),
+            'fee'       => ErgoWallet::fromNano(House::FEE),
         ]);
     }
 
     public function state(): ResponseInterface
     {
         return $this->api(fn () => [
-            'network' => $this->network(),
+            'network' => House::network(),
             'round'   => ($r = $this->round()) ? $this->publicRound($r) : null,
             'minBet'  => self::MIN_BET,
-            'maxBet'  => $this->maxBet(),
+            'maxBet'  => House::maxBet(),
             // for players to check: recompile the script and compare with the game box's ergoTree
-            'contract' => ['script' => self::GAME_SCRIPT] + $this->contract(),
+            'contract' => ['script' => self::GAME_SCRIPT] + House::contract(),
         ]);
     }
 
@@ -150,12 +149,12 @@ class Game extends BaseController
             // untrusted JSON: anything but a string (an array, a number...) is rejected before any cast
             $player = $this->request->getJsonVar('address');
             $bet = $this->request->getJsonVar('bet');
-            if (! $this->isPlayerAddress($player = is_string($player) ? trim($player) : $player)) throw new BadRequest('Invalid wallet address for ' . $this->network());
+            if (! $this->isPlayerAddress($player = is_string($player) ? trim($player) : $player)) throw new BadRequest('Invalid wallet address for ' . House::network());
             // the wallet's other addresses (Nautilus spreads ERG over many): the bet may be paid from any of them.
             // Unauthenticated like the main one: listing someone else's address only yields an offer you cannot sign
             $wallet = $this->request->getJsonVar('addresses') ?? [];
             if (! is_array($wallet) || count($wallet) > self::MAX_WALLET_ADDRESSES) throw new BadRequest('Invalid wallet addresses');
-            foreach ($wallet as $a) if (! $this->isPlayerAddress($a)) throw new BadRequest('Invalid wallet address for ' . $this->network());
+            foreach ($wallet as $a) if (! $this->isPlayerAddress($a)) throw new BadRequest('Invalid wallet address for ' . House::network());
             $wallet = array_values(array_unique([$player, ...$wallet]));
             if (! is_string($bet)) throw new BadRequest('Invalid bet');
             try {
@@ -163,11 +162,11 @@ class Game extends BaseController
             } catch (\InvalidArgumentException) {
                 throw new BadRequest('Invalid bet'); // not a number, or more than 9 decimals
             }
-            if ($price < self::MIN_BET || $price > $this->maxBet()) {
-                throw new BadRequest('Bet must be between ' . ErgoWallet::fromNano(self::MIN_BET) . ' and ' . ErgoWallet::fromNano($this->maxBet()) . ' ERG');
+            if ($price < self::MIN_BET || $price > House::maxBet()) {
+                throw new BadRequest('Bet must be between ' . ErgoWallet::fromNano(self::MIN_BET) . ' and ' . ErgoWallet::fromNano(House::maxBet()) . ' ERG');
             }
 
-            $house = $this->house();
+            $house = House::wallet();
             $reuse = null;
             if ($r = $this->round()) {
                 $state = $this->roundState($this->slot());
@@ -196,16 +195,16 @@ class Game extends BaseController
             try {
                 $offer = $this->offer([
                     'height'        => $this->height(),
-                    'network'       => $this->network(),
-                    'houseBoxes'    => $house->boxes($this->houseAddress()),
+                    'network'       => House::network(),
+                    'houseBoxes'    => $house->boxes(House::address()),
                     'playerBoxes'   => $playerBoxes = array_merge(...array_map(function ($a) use (&$truncated) {
                         $boxes = House::recentBoxes($a, self::PLAYER_BOXES);
                         $truncated = $truncated || count($boxes) >= self::PLAYER_BOXES;
                         return $boxes;
                     }, $wallet)),
-                    'gameAddress'   => $this->contract()['address'],
+                    'gameAddress'   => House::contract()['address'],
                     'price'         => $price,
-                    'fee'           => self::FEE,
+                    'fee'           => House::FEE,
                     'answerHash'    => $answerHash,
                     'playerAddress' => $player,
                     'reuseHouseBoxIds' => $reuse,
@@ -230,19 +229,13 @@ class Game extends BaseController
             ];
             // before the offer leaves the server: the secret must outlive the session. The full offer txs stay out of
             // the file (~20 KB -> ~1 KB): only the session/page need them; settling uses the ids below
-            $this->saveRound($r);
+            House::saveRound($r);
             // the session never holds the secret or the side: session dumps (debug toolbar, session files) must not leak the result
             session()->set('round', array_diff_key($r, array_flip(['secret', 'side'])));
             return $this->publicRound($r);
         });
     }
 
-    /**
-     * Result of a game once its game box is in a block: house wins -> recorded, `php spark ergoflip:settle` takes the
-     * box; player wins -> secret + box go back so Nautilus signs the claim. Waiting for a block means the player can no longer swap in the other
-     * version. With {answerHash} it works without the session (expired session, lost response, another device):
-     * revealing then is harmless, since only the player's key (R7) can spend a box the player won.
-     */
     /**
      * The player walks away from an open offer: the session forgets it, so the next NEW GAME starts a fresh one. No
      * cancel transaction (a fee per call would drain the house): the old offer stays valid until a later game spends
@@ -261,6 +254,12 @@ class Game extends BaseController
         });
     }
 
+    /**
+     * Result of a game once its game box is in a block: house wins -> recorded, `php spark ergoflip:settle` takes the
+     * box; player wins -> secret + box go back so Nautilus signs the claim. Waiting for a block means the player can no longer swap in the other
+     * version. With {answerHash} it works without the session (expired session, lost response, another device):
+     * revealing then is harmless, since only the player's key (R7) can spend a box the player won.
+     */
     public function reveal(): ResponseInterface
     {
         return $this->api(function () {
@@ -293,11 +292,11 @@ class Game extends BaseController
                 $state = $this->roundState($slot);
                 if ($state === 'open') return ['pending' => true, 'open' => true]; // not submitted (yet)
                 if ($state !== 'dead') return ['pending' => true];
-                foreach ($slot as $x) $this->saveRound($x + ['outcome' => 'expired']);
+                foreach ($slot as $x) House::saveRound($x + ['outcome' => 'expired']);
                 $this->forgetInSession(end($slot)['answerHash']);
                 throw new PublicError('This offer expired (the house box was used elsewhere), start a new game');
             }
-            $house = $this->house();
+            $house = House::wallet();
             if ($house->status($box['transactionId'])['status'] !== 'confirmed') return ['pending' => true];
 
             $r += $this->loadRound($r['answerHash']); // secret + side, from the round file only
@@ -305,7 +304,7 @@ class Game extends BaseController
             $won = $choice === $r['side'];
             // a house win is only recorded here: the settle cron is the one place that withdraws (no two withdrawers)
             $r += ['choice' => $choice, 'gameTx' => $box['transactionId'], 'gameBox' => $box['boxId'], 'houseTxs' => []];
-            $this->saveRound($r + ['outcome' => $won ? 'player' : 'house']);
+            House::saveRound($r + ['outcome' => $won ? 'player' : 'house']);
             $r['houseTxs'] = House::loadRound($r['answerHash'])['houseTxs'] ?? []; // the cron's withdraw, if it already ran
             $this->forgetInSession($r['answerHash']); // the other offers of the session spent the same house boxes: dead now
             return $this->result($r, $won, $won ? [$box] : []);
@@ -319,7 +318,7 @@ class Game extends BaseController
     private function isPlayerAddress(mixed $address): bool
     {
         // P2PK only: the game box pays a win to the player's key (R7), and Nautilus addresses are P2PK
-        return is_string($address) && strlen($address) <= 64 && ErgoWallet::publicKey($address, $this->network()) !== null;
+        return is_string($address) && strlen($address) <= 64 && ErgoWallet::publicKey($address, House::network()) !== null;
     }
 
     /**
@@ -331,7 +330,7 @@ class Game extends BaseController
     {
         return $this->api(function () {
             $address = $this->request->getGet('address');
-            if (! $this->isPlayerAddress($address)) throw new BadRequest('Invalid wallet address for ' . $this->network());
+            if (! $this->isPlayerAddress($address)) throw new BadRequest('Invalid wallet address for ' . House::network());
             $mine = array_filter(House::rounds(), fn ($r) => ($r['player'] ?? null) === $address
                 && isset($r['txIds'], $r['secret'], $r['side']) && in_array($r['outcome'] ?? 'player', ['player'], true));
             if (! $mine) return ['claims' => []];
@@ -425,7 +424,6 @@ class Game extends BaseController
         return array_intersect_key($r, array_flip(['price', 'player', 'answerHash', 'offers']));
     }
 
-    /** The game box of this round: only an output of one of the two offer txs counts, never a box someone crafted. */
     /** All offers of this session that may still confirm: the stale ones, then the current one. They share house boxes. */
     private function slot(): array
     {
@@ -454,7 +452,6 @@ class Game extends BaseController
         return null;
     }
 
-    /** played = game box exists; open = house inputs still unspent (offer can still be taken); dead = otherwise. */
     /**
      * open = house inputs unspent; played = the game tx took them (maybe still reaching our node); dead = another tx
      * took them (seen once it is in a block); unknown = spent, spender not in a block yet.
@@ -464,7 +461,7 @@ class Game extends BaseController
     private function roundState(array $slot): string
     {
         $current = end($slot); // every offer of the slot spends these same house boxes
-        $spent = array_diff($current['houseInputIds'], array_column($this->house()->boxes($this->houseAddress()), 'boxId'));
+        $spent = array_diff($current['houseInputIds'], array_column(House::wallet()->boxes(House::address()), 'boxId'));
         if (! $spent) return 'open';
         if ($this->gameBox($slot) !== null) return 'played';
         $ours = array_merge(...array_map(fn ($r) => array_values((array) $r['txIds']), $slot));
@@ -472,7 +469,7 @@ class Game extends BaseController
             // who spent it, from the node's extra index: known once that tx is in a block. A spend still in the mempool
             // cannot be attributed (the node's mempool input endpoint gives the input, not the spending tx id), so it
             // stays unknown: callers keep waiting rather than guess
-            $spender = $this->node("/blockchain/box/byId/$id")['spentTransactionId'] ?? null;
+            $spender = House::node("/blockchain/box/byId/$id")['spentTransactionId'] ?? null;
             if ($spender !== null) return in_array($spender, $ours, true) ? 'played' : 'dead';
         }
         return 'unknown';
@@ -484,11 +481,6 @@ class Game extends BaseController
         $r = House::loadRound($answerHash);
         if (! isset($r['secret'], $r['side'])) throw new RuntimeException('round file missing for ' . $answerHash);
         return ['secret' => $r['secret'], 'side' => $r['side']];
-    }
-
-    private function saveRound(array $r): void
-    {
-        House::saveRound($r);
     }
 
     /**
@@ -508,17 +500,17 @@ class Game extends BaseController
                 ['address' => $p['gameAddress'], 'value' => 2 * $p['price'], 'registers' => [ // OUTPUTS(0) = the one game box
                     'R4' => 'hex:' . House::sideReg($side),   // player's pick
                     'R5' => 'bytes:' . $p['answerHash'],      // house commitment blake2b256(secret ++ side)
-                    'R6' => 'pk:' . $this->houseAddress(),
+                    'R6' => 'pk:' . House::address(),
                     'R7' => 'pk:' . $p['playerAddress'],
                 ]],
-                ...($change > 0 ? [['address' => $this->houseAddress(), 'value' => $change]] : []), // house change, exact
+                ...($change > 0 ? [['address' => House::address(), 'value' => $change]] : []), // house change, exact
             ],
             'fee'           => $p['fee'],
             'changeAddress' => $p['playerAddress'], // player pays the fee; the rest of the player's inputs come back to them
         ];
         try {
             // decoded as objects: the txs go to Nautilus as-is, empty maps (registers, extension) must stay {} and not []
-            $built = $this->house()->build([$spec('HEAD'), $spec('TAIL')], sign: true, objects: true);
+            $built = House::wallet()->build([$spec('HEAD'), $spec('TAIL')], sign: true, objects: true);
         } catch (RuntimeException $e) {
             // the house stake is checked above, so Fleet's InsufficientInputs means the player's boxes miss bet + fee
             if (str_starts_with($e->getMessage(), 'Insufficient inputs')) throw new PublicError('not enough ERG in your wallet for this bet + fee');
@@ -597,39 +589,8 @@ class Game extends BaseController
         return array_sum(array_map(fn ($b) => (int) $b['value'], $boxes));
     }
 
-    private function contract(): array
-    {
-        return House::contract();
-    }
-
-    private function house(): ErgoWallet
-    {
-        return House::wallet();
-    }
-
-    private function houseAddress(): string
-    {
-        return House::address();
-    }
-
-    private function network(): string
-    {
-        return House::network();
-    }
-
-    private function maxBet(): int
-    {
-        return House::maxBet();
-    }
-
     private function height(): int
     {
-        return $this->node('/info')['fullHeight'] ?? throw new RuntimeException('Cannot read the block height from the node');
-    }
-
-    /** GET on the Ergo node; null on 404. */
-    private function node(string $path): ?array
-    {
-        return House::node($path);
+        return House::node('/info')['fullHeight'] ?? throw new RuntimeException('Cannot read the block height from the node');
     }
 }

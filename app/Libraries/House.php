@@ -171,11 +171,6 @@ final class House
     }
 
     /**
-     * Every round, secret included, goes to writable/rounds/<commitment>.json and is never deleted: with no timeout in
-     * the contract, a lost secret locks the game box for good. Merged into what is saved (callers holding the session
-     * copy, without the secret, must never erase it). Owner-only file.
-     */
-    /**
      * Replaces $file with $data without ever leaving it empty or half written: every save rewrites the whole round,
      * secret included, so a full disk or a killed process mid-write must not lose it. Written to a temp file in the
      * same directory, flushed to disk, then renamed over $file (atomic on one filesystem): $file is always either the
@@ -193,6 +188,11 @@ final class House
         }
     }
 
+    /**
+     * Every round, secret included, goes to writable/rounds/<commitment>.json and is never deleted: with no timeout in
+     * the contract, a lost secret locks the game box for good. Merged into what is saved (callers holding the session
+     * copy, without the secret, must never erase it). Owner-only file.
+     */
     public static function saveRound(array $r): void
     {
         $dir = self::roundsDir();
