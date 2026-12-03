@@ -2,8 +2,8 @@
 
 namespace App\Libraries;
 
-use ErgoRegister;
-use ErgoWallet;
+use Ergo\Register;
+use Ergo\Wallet;
 use RuntimeException;
 
 /** The house wallet and game settings from .env, shared by the game controller and the spark commands. */
@@ -12,12 +12,12 @@ final class House
     public const FEE = 1_100_000;
     public const MIN_BOX = 1_000_000; // smallest value a box may hold (0.001 ERG)
 
-    public static function wallet(): ErgoWallet
+    public static function wallet(): Wallet
     {
         // NODE_BIN: absolute node path for cron, whose PATH may not have it (unused with the compiled ergo-wallet binary)
         // one per process: its node client keeps the connection to the node alive across calls
         static $wallet;
-        return $wallet ??= new ErgoWallet(
+        return $wallet ??= new Wallet(
             env('ERGO_CLI') ?: ROOTPATH . 'vendor/dungvn3000/ergo_php/ergo-wallet.mjs',
             self::mnemonic(),
             self::network(),
@@ -62,14 +62,14 @@ final class House
     /** Serialized R4 of a side ("0201" / "0200"): a Byte register. */
     public static function sideReg(string $side): string
     {
-        return ErgoRegister::byte(self::SIDES[$side]);
+        return Register::byte(self::SIDES[$side]);
     }
 
     /** Side recorded in a node register (hex or {serializedValue}): 'HEAD', 'TAIL', or '' for anything else. */
     public static function side(string|array $register): string
     {
         try {
-            $r = ErgoRegister::decode($register);
+            $r = Register::decode($register);
         } catch (\InvalidArgumentException) {
             return ''; // not a Byte register at all: a box someone crafted
         }
@@ -143,7 +143,7 @@ final class House
     /** House takes a game box it won: reveals side + secret in OUTPUTS(0).R4/R5. Returns the tx id. */
     public static function withdraw(array $round, array $box): string
     {
-        return self::wallet()->send(self::address(), (string) ($box['value'] - self::FEE), boxes: [$box['boxId']], regs: [
+        return self::wallet()->send(self::address(), (string) ($box['value'] - self::FEE), inputs: [$box['boxId']], registers: [
             'R4' => 'hex:' . self::sideReg($round['side']),
             'R5' => 'bytes:' . bin2hex($round['secret']),
         ])['txId'];
@@ -184,7 +184,7 @@ final class House
     /** True when a withdraw failed only because another tx already spends the box (someone else withdrew first). */
     public static function alreadySpending(RuntimeException $e): bool
     {
-        return $e instanceof \ErgoWalletError && $e->reason === \ErgoWalletError::BOX_PENDING;
+        return $e instanceof \Ergo\WalletError && $e->reason === \Ergo\WalletError::BOX_PENDING;
     }
 
     /** All saved round files. */

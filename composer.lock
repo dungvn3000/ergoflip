@@ -89,12 +89,12 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/dungvn3000/ergo_php.git",
-                "reference": "afbe62a38210debf3a440e9b249c98aa828196f4"
+                "reference": "9cab9f4a8d672f1cf08cbc8616c9ba2e1709ae04"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/dungvn3000/ergo_php/zipball/afbe62a38210debf3a440e9b249c98aa828196f4",
-                "reference": "afbe62a38210debf3a440e9b249c98aa828196f4",
+                "url": "https://api.github.com/repos/dungvn3000/ergo_php/zipball/9cab9f4a8d672f1cf08cbc8616c9ba2e1709ae04",
+                "reference": "9cab9f4a8d672f1cf08cbc8616c9ba2e1709ae04",
                 "shasum": ""
             },
             "require": {
@@ -103,13 +103,22 @@
                 "ext-sodium": "*",
                 "php": ">=8.1"
             },
+            "require-dev": {
+                "phpunit/phpunit": "^10.5"
+            },
             "default-branch": true,
             "type": "library",
             "autoload": {
-                "classmap": [
-                    "php/ErgoWallet.php",
-                    "php/ErgoNode.php",
-                    "php/ErgoRegister.php"
+                "psr-4": {
+                    "Ergo\\": "php/src/"
+                },
+                "files": [
+                    "php/aliases.php"
+                ]
+            },
+            "scripts": {
+                "test": [
+                    "phpunit"
                 ]
             },
             "license": [
@@ -127,7 +136,7 @@
                 "source": "https://github.com/dungvn3000/ergo_php/tree/main",
                 "issues": "https://github.com/dungvn3000/ergo_php/issues"
             },
-            "time": "2026-12-03T00:33:12+00:00"
+            "time": "2026-12-03T01:13:14+00:00"
         },
         {
             "name": "laminas/laminas-escaper",

@@ -5,7 +5,7 @@ namespace App\Commands;
 use App\Libraries\House;
 use CodeIgniter\CLI\BaseCommand;
 use CodeIgniter\CLI\CLI;
-use ErgoWallet;
+use Ergo\Wallet;
 use RuntimeException;
 
 /**
@@ -43,10 +43,10 @@ class SplitHouse extends BaseCommand
     private function split(): void
     {
         $maxBet = House::maxBet();
-        $size = (int) ErgoWallet::toNano((string) (CLI::getOption('size') ?? ErgoWallet::fromNano($maxBet + 50_000_000)));
+        $size = (int) Wallet::toNano((string) (CLI::getOption('size') ?? Wallet::fromNano($maxBet + 50_000_000)));
         // a box must pay any bet alone with a valid change (0 or at least MIN_BOX)
         $covers = fn (int $v) => $v === $maxBet || $v - $maxBet >= House::MIN_BOX;
-        if (! $covers($size)) throw new \InvalidArgumentException('--size must cover the max bet (' . ErgoWallet::fromNano($maxBet) . ' ERG) with at least 0.001 ERG change');
+        if (! $covers($size)) throw new \InvalidArgumentException('--size must cover the max bet (' . Wallet::fromNano($maxBet) . ' ERG) with at least 0.001 ERG change');
         $maxBoxes = (int) (CLI::getOption('max-boxes') ?? 20);
 
         $house = House::wallet();
@@ -69,15 +69,15 @@ class SplitHouse extends BaseCommand
         while ($count > 0 && ($rest = $total - House::FEE - $count * $size) > 0 && $rest < House::MIN_BOX) $count--;
         if ($count < 2) {
             throw new RuntimeException(sprintf('Not enough free funds to split: %s ERG in %d boxes (%d kept for open offers), need 2 x %s ERG + fee.',
-                ErgoWallet::fromNano($total), count($split), $kept, ErgoWallet::fromNano($size)));
+                Wallet::fromNano($total), count($split), $kept, Wallet::fromNano($size)));
         }
 
         $r = $house->send(null, null, dryRun: (bool) CLI::getOption('dry-run'),
-            boxes: array_column($split, 'boxId'),               // only these boxes: open offers keep theirs
+            inputs: array_column($split, 'boxId'),               // only these boxes: open offers keep theirs
             outs: array_fill(0, $count, [$address, (string) $size]));
 
         CLI::write(sprintf('%s %d boxes of %s ERG from %d boxes (%s ERG); %d boxes kept for open offers.',
-            CLI::getOption('dry-run') ? 'Would split into' : 'Split into', $count, ErgoWallet::fromNano($size), count($split), ErgoWallet::fromNano($total), $kept));
+            CLI::getOption('dry-run') ? 'Would split into' : 'Split into', $count, Wallet::fromNano($size), count($split), Wallet::fromNano($total), $kept));
         CLI::write('tx: ' . $r['txId'] . (CLI::getOption('dry-run') ? ' (dry run, not sent)' : ''));
         foreach ($r['outBoxIds'] as $id) CLI::write('  box ' . $id);
     }

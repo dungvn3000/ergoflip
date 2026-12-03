@@ -8,7 +8,7 @@ use App\Libraries\Offer;
 use App\Libraries\House;
 use App\Libraries\PublicError;
 use CodeIgniter\HTTP\ResponseInterface;
-use ErgoWallet;
+use Ergo\Wallet;
 use RuntimeException;
 
 /**
@@ -117,9 +117,9 @@ class Game extends BaseController
             'script'    => self::GAME_SCRIPT,
             'contract'  => House::contract(),
             'network'   => House::network(),
-            'minBet'    => ErgoWallet::fromNano(self::MIN_BET),
-            'maxBet'    => ErgoWallet::fromNano(House::maxBet()),
-            'fee'       => ErgoWallet::fromNano(House::FEE),
+            'minBet'    => Wallet::fromNano(self::MIN_BET),
+            'maxBet'    => Wallet::fromNano(House::maxBet()),
+            'fee'       => Wallet::fromNano(House::FEE),
         ]);
     }
 
@@ -152,12 +152,12 @@ class Game extends BaseController
             $wallet = array_values(array_unique([$player, ...$wallet]));
             if (! is_string($bet)) throw new BadRequest('Invalid bet');
             try {
-                $price = (int) ErgoWallet::toNano($bet);
+                $price = (int) Wallet::toNano($bet);
             } catch (\InvalidArgumentException) {
                 throw new BadRequest('Invalid bet'); // not a number, or more than 9 decimals
             }
             if ($price < self::MIN_BET || $price > House::maxBet()) {
-                throw new BadRequest('Bet must be between ' . ErgoWallet::fromNano(self::MIN_BET) . ' and ' . ErgoWallet::fromNano(House::maxBet()) . ' ERG');
+                throw new BadRequest('Bet must be between ' . Wallet::fromNano(self::MIN_BET) . ' and ' . Wallet::fromNano(House::maxBet()) . ' ERG');
             }
 
             $house = House::wallet();
@@ -183,7 +183,7 @@ class Game extends BaseController
 
             $side = random_int(0, 1) ? 'HEAD' : 'TAIL';
             $secret = bin2hex(random_bytes(16));
-            $answerHash = ErgoWallet::blake2b256($secret . chr(House::SIDES[$side]));
+            $answerHash = Wallet::blake2b256($secret . chr(House::SIDES[$side]));
             $playerBoxes = [];
             $truncated = false; // one address had more boxes than we read: its older ones were not considered
             try {
@@ -311,7 +311,7 @@ class Game extends BaseController
     private function isPlayerAddress(mixed $address): bool
     {
         // P2PK only: the game box pays a win to the player's key (R7), and Nautilus addresses are P2PK
-        return is_string($address) && strlen($address) <= 64 && ErgoWallet::publicKey($address, House::network()) !== null;
+        return is_string($address) && strlen($address) <= 64 && Wallet::publicKey($address, House::network()) !== null;
     }
 
     /**

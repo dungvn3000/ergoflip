@@ -2,7 +2,7 @@
 
 namespace App\Libraries;
 
-use ErgoWalletError;
+use Ergo\WalletError;
 
 /**
  * The house's offer for one game: picks the house and player boxes, then builds and half-signs the game tx in both
@@ -38,9 +38,9 @@ final class Offer
         try {
             // decoded as objects: the txs go to Nautilus as-is, empty maps (registers, extension) must stay {} and not []
             $built = House::wallet()->build([$spec('HEAD'), $spec('TAIL')], sign: true, objects: true);
-        } catch (ErgoWalletError $e) {
+        } catch (WalletError $e) {
             // the house stake is checked above, so Fleet's InsufficientInputs means the player's boxes miss bet + fee
-            if ($e->reason === ErgoWalletError::INSUFFICIENT_INPUTS) throw new NotEnoughErg();
+            if ($e->reason === WalletError::INSUFFICIENT_INPUTS) throw new NotEnoughErg();
             throw $e;
         }
         $offers = new \stdClass();

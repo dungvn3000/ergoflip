@@ -2,7 +2,7 @@
 
 namespace App\Libraries;
 
-use ErgoWallet;
+use Ergo\Wallet;
 
 /**
  * Operator e-mails (game results, low house funds), sent by the settle cron. Recipient from .env NOTIFY_EMAIL (unset =
@@ -68,12 +68,12 @@ final class Notifier
         // house view: a win nets bet - withdraw fee, a loss costs the bet
         $net = array_sum(array_map(fn ($r) => $r['outcome'] === 'player' ? -(int) $r['price'] : (int) $r['price'] - House::FEE, $settled));
         $lines = array_map(fn ($r) => sprintf("%s  %s ERG  pick %s / coin %s  player %s\n    game %s",
-            $r['outcome'] === 'player' ? 'PLAYER WON' : 'HOUSE WON ', ErgoWallet::fromNano((string) $r['price']),
+            $r['outcome'] === 'player' ? 'PLAYER WON' : 'HOUSE WON ', Wallet::fromNano((string) $r['price']),
             House::choice($r), $r['side'], $r['player'] ?? '?',
             isset($r['gameTx']) ? self::explorer('transactions', $r['gameTx']) : '-'), $settled);
         $subject = sprintf('ErgoFlip: %d game%s settled (player won %d, house won %d, house %s%s ERG)',
             count($settled), count($settled) === 1 ? '' : 's', $playerWins, count($settled) - $playerWins,
-            $net >= 0 ? '+' : '-', ErgoWallet::fromNano((string) abs($net)));
+            $net >= 0 ? '+' : '-', Wallet::fromNano((string) abs($net)));
         if (! self::send($subject, implode("\n\n", $lines) . "\n\nStats: " . site_url('stats'))) return null;
         $markNotified();
         return 'Mailed ' . count($settled) . ' settled games.';
@@ -98,7 +98,7 @@ final class Notifier
         if (time() - (int) ($state['lowFundsAt'] ?? 0) < 6 * 3600) return null;
         $sent = self::send('ErgoFlip: house funds low', sprintf(
             "The house cannot take a max bet of %s ERG any more.\nHouse balance: %s ERG in %d boxes.\n\nFund the house: %s\nThen split it: php spark ergoflip:split\n%s",
-            ErgoWallet::fromNano((string) $max), ErgoWallet::fromNano((string) $total), count($boxes), $address, self::explorer('addresses', $address)));
+            Wallet::fromNano((string) $max), Wallet::fromNano((string) $total), count($boxes), $address, self::explorer('addresses', $address)));
         if (! $sent) return null;
         $state['lowFundsAt'] = time();
         return 'Mailed the low funds alert.';
