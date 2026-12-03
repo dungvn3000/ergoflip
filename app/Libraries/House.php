@@ -6,9 +6,6 @@ use ErgoRegister;
 use ErgoWallet;
 use RuntimeException;
 
-require_once rtrim(env('ERGO_PHP_DIR', ROOTPATH . '../ergo_php'), '/') . '/php/ErgoWallet.php';
-require_once rtrim(env('ERGO_PHP_DIR', ROOTPATH . '../ergo_php'), '/') . '/php/ErgoRegister.php';
-
 /** The house wallet and game settings from .env, shared by the game controller and the spark commands. */
 final class House
 {
@@ -21,7 +18,7 @@ final class House
         // one per process: its node client keeps the connection to the node alive across calls
         static $wallet;
         return $wallet ??= new ErgoWallet(
-            env('ERGO_CLI') ?: throw new RuntimeException('ERGO_CLI is not set'),
+            env('ERGO_CLI') ?: ROOTPATH . 'vendor/dungvn3000/ergo_php/ergo-wallet.mjs',
             self::mnemonic(),
             self::network(),
             env('NODE_BIN', 'node'),

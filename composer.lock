@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "5eca87aea39f83253602a6ec3d9f0660",
+    "content-hash": "4bc68b8b9bb3b51e5295a6b006b08fb7",
     "packages": [
         {
             "name": "codeigniter4/framework",
@@ -82,6 +82,52 @@
                 "source": "https://github.com/codeigniter4/CodeIgniter4"
             },
             "time": "2026-11-01T18:17:59+00:00"
+        },
+        {
+            "name": "dungvn3000/ergo_php",
+            "version": "dev-main",
+            "source": {
+                "type": "git",
+                "url": "https://github.com/dungvn3000/ergo_php.git",
+                "reference": "afbe62a38210debf3a440e9b249c98aa828196f4"
+            },
+            "dist": {
+                "type": "zip",
+                "url": "https://api.github.com/repos/dungvn3000/ergo_php/zipball/afbe62a38210debf3a440e9b249c98aa828196f4",
+                "reference": "afbe62a38210debf3a440e9b249c98aa828196f4",
+                "shasum": ""
+            },
+            "require": {
+                "ext-curl": "*",
+                "ext-json": "*",
+                "ext-sodium": "*",
+                "php": ">=8.1"
+            },
+            "default-branch": true,
+            "type": "library",
+            "autoload": {
+                "classmap": [
+                    "php/ErgoWallet.php",
+                    "php/ErgoNode.php",
+                    "php/ErgoRegister.php"
+                ]
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "PHP wrapper for an Ergo wallet CLI (Fleet SDK): wallets, ERG/token sends, ErgoScript contracts, multi-party txs, node client and register codec.",
+            "keywords": [
+                "blockchain",
+                "ergo",
+                "ergoscript",
+                "fleet-sdk",
+                "wallet"
+            ],
+            "support": {
+                "source": "https://github.com/dungvn3000/ergo_php/tree/main",
+                "issues": "https://github.com/dungvn3000/ergo_php/issues"
+            },
+            "time": "2026-12-03T00:33:12+00:00"
         },
         {
             "name": "laminas/laminas-escaper",
@@ -2090,7 +2136,9 @@
     ],
     "aliases": [],
     "minimum-stability": "stable",
-    "stability-flags": {},
+    "stability-flags": {
+        "dungvn3000/ergo_php": 20
+    },
     "prefer-stable": false,
     "prefer-lowest": false,
     "platform": {

@@ -11,9 +11,6 @@ use CodeIgniter\HTTP\ResponseInterface;
 use ErgoWallet;
 use RuntimeException;
 
-// ErgoWallet statics (isValidAddress, toNano) run before House is first touched, so load it here too
-require_once rtrim(env('ERGO_PHP_DIR', ROOTPATH . '../ergo_php'), '/') . '/php/ErgoWallet.php';
-
 /**
  * Coin flip vs the house, one box per game.
  * The house commits blake2b256(secret ++ side) and signs its inputs of the game tx in both versions (player picks HEAD
