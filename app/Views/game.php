@@ -187,7 +187,7 @@
     </dialog>
 
     <!-- result of a game, popped once it is known: congratulations (and the claim) or a word of comfort -->
-    <dialog x-ref="result" class="modal" aria-labelledby="result-title">
+    <dialog id="result" class="modal" aria-labelledby="result-title">
         <div class="modal-box pixel-box text-center space-y-3">
             <template x-if="last?.won">
                 <div class="space-y-3">
@@ -413,7 +413,8 @@ Alpine.data('game', () => ({
             this.claim = { boxes: res.claims, side: res.coin, secret: res.secret, gameTx: res.gameTx };
             store.set('claim', this.claim); // the player presses CLAIM PRIZE when ready: no Nautilus window pops up by itself
         }
-        this.$nextTick(() => this.$refs.result.showModal()); // congratulations or comfort, once per result
+        // by id: $refs would resolve from the HEAD/TAIL button that called flip(), already gone with s.round
+        this.$nextTick(() => document.getElementById('result').showModal()); // congratulations or comfort, once per result
     },
 
     async claimPrize() {
