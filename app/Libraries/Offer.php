@@ -65,8 +65,8 @@ final class Offer
 
     /**
      * House stake, token-free (no house token may end up in the player's change); change zero or a valid box. One box at
-     * random among those that cover the bet alone: concurrent players then rarely pick the same box (offers sharing a box
-     * are exclusive: the first one submitted wins). $reuse (bet change): exactly the open offer's house boxes, so the old
+     * random among those that cover the bet alone, the biggest (the reserve) only when no other one does: concurrent
+     * players then rarely pick the same box (offers sharing a box are exclusive: the first one submitted wins). $reuse (bet change): exactly the open offer's house boxes, so the old
      * and new offers exclude each other on chain.
      */
     public static function pickHouseBoxes(array $boxes, int $price, ?array $reuse): array
@@ -80,6 +80,12 @@ final class Offer
             return $picked;
         }
         $single = array_values(array_filter($free, fn ($b) => $fits((int) $b['value'])));
+        // the biggest box is the reserve (ergoflip:split leaves the rest of the wallet in it): while other boxes fit, it
+        // stays out, so a pending game never locks most of the house funds
+        if (count($single) > 1) {
+            usort($single, fn ($a, $b) => (int) $a['value'] <=> (int) $b['value']);
+            array_pop($single);
+        }
         if ($single) return [$single[random_int(0, count($single) - 1)]];
         usort($free, fn ($a, $b) => (int) $b['value'] <=> (int) $a['value']); // no single box is enough: biggest first
         $picked = [];

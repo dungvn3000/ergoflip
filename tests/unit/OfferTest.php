@@ -31,6 +31,15 @@ final class OfferTest extends CIUnitTestCase
         $this->assertSame(['b'], self::ids(Offer::pickHouseBoxes([self::box('a', self::ERG + 1), self::box('b', self::ERG + self::MIN)], self::ERG, null)), 'change below the box minimum is not a fit');
     }
 
+    public function testHouseKeepsTheBiggestBoxAsReserve(): void
+    {
+        $boxes = [self::box('reserve', 488 * self::ERG), self::box('a', 2 * self::ERG), self::box('b', 2 * self::ERG)];
+        for ($i = 0; $i < 50; $i++) {
+            $this->assertNotSame(['reserve'], self::ids(Offer::pickHouseBoxes($boxes, self::ERG, null)), 'other boxes fit: the reserve stays out');
+        }
+        $this->assertSame(['reserve'], self::ids(Offer::pickHouseBoxes([self::box('reserve', 488 * self::ERG), self::box('small', self::ERG / 2)], self::ERG, null)), 'only the reserve fits: it is used');
+    }
+
     public function testHouseNeverUsesTokenBoxes(): void
     {
         $this->expectException(PublicError::class);
