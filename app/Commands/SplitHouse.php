@@ -16,8 +16,6 @@ use RuntimeException;
  */
 class SplitHouse extends BaseCommand
 {
-    private const KEEP_OFFERS_SECONDS = 3600;
-
     protected $group       = 'ErgoFlip';
     protected $name        = 'ergoflip:split';
     protected $description = 'Split the house wallet into equal boxes (one transaction, one fee).';
@@ -60,7 +58,7 @@ class SplitHouse extends BaseCommand
             return;
         }
 
-        $reserved = $this->openOfferBoxes();
+        $reserved = House::openOfferBoxIds();
         $split = array_values(array_filter($boxes, fn ($b) => ! isset($reserved[$b['boxId']])));
         $kept = count($boxes) - count($split); // reserved boxes that still exist
         $total = array_sum(array_map(fn ($b) => (int) $b['value'], $split));
@@ -80,17 +78,5 @@ class SplitHouse extends BaseCommand
             CLI::getOption('dry-run') ? 'Would split into' : 'Split into', $count, Wallet::fromNano($size), count($split), Wallet::fromNano($total), $kept));
         CLI::write('tx: ' . $r['txId'] . (CLI::getOption('dry-run') ? ' (dry run, not sent)' : ''));
         foreach ($r['outBoxIds'] as $id) CLI::write('  box ' . $id);
-    }
-
-    /** House boxes used by offers saved in the last hour that are not settled yet: [boxId => true]. */
-    private function openOfferBoxes(): array
-    {
-        $ids = [];
-        foreach (glob(House::roundsDir() . '/*.json') ?: [] as $file) {
-            $r = json_decode((string) file_get_contents($file), true);
-            if (! is_array($r) || isset($r['outcome']) || strtotime($r['savedAt'] ?? '') < time() - self::KEEP_OFFERS_SECONDS) continue;
-            foreach ($r['houseInputIds'] ?? [] as $id) $ids[$id] = true;
-        }
-        return $ids;
     }
 }

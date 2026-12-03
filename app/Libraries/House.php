@@ -187,6 +187,20 @@ final class House
         return $e instanceof \Ergo\WalletError && $e->reason === \Ergo\WalletError::BOX_PENDING;
     }
 
+    /**
+     * House boxes used by offers saved in the last hour that have no outcome yet: [boxId => true]. Commands that move
+     * house funds (split, send) leave them alone, so a player with an open offer is not cut off.
+     */
+    public static function openOfferBoxIds(int $seconds = 3600): array
+    {
+        $ids = [];
+        foreach (self::rounds() as $r) {
+            if (isset($r['outcome']) || strtotime($r['savedAt'] ?? '') < time() - $seconds) continue;
+            foreach ($r['houseInputIds'] ?? [] as $id) $ids[$id] = true;
+        }
+        return $ids;
+    }
+
     /** All saved round files. */
     public static function rounds(): array
     {

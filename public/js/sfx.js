@@ -45,6 +45,11 @@ export const sfx = {
     win() {
         [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.35 + i * 0.1, 0.35, { type: 'triangle', gain: 0.15 }));
     },
+    // prize collected: coins dropping into a pile, each a little higher
+    claim() {
+        [0, 0.09, 0.17, 0.24, 0.3].forEach((at, i) => ting(at, 1900 + i * 160, 0.16 - i * 0.02));
+        [784, 1047, 1319].forEach((f, i) => tone(f, 0.38 + i * 0.08, 0.3, { type: 'triangle', gain: 0.1 }));
+    },
     lose() {
         tone(392, 0.35, 0.3, { type: 'sawtooth', gain: 0.05 });
         tone(330, 0.62, 0.55, { type: 'sawtooth', gain: 0.05, to: 247 });

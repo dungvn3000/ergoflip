@@ -392,6 +392,7 @@ Alpine.data('game', () => ({
             for (const gameBox of c.boxes) {
                 ids.push(await ergo.submit_tx(await ergo.sign_tx(buildClaim({ height, gameBox, to: this.address, side: c.side, secret: c.secret }))));
             }
+            this.play('claim'); // the claim txs are submitted: the prize is on its way
             const h = this.history.find((x) => x.gameTx === c.gameTx);
             if (h) { h.payTxs = ids; store.set('history', this.history); }
             store.set('claimedBoxes', [...c.boxes.map((b) => b.boxId), ...store.get('claimedBoxes', [])].slice(0, 100));

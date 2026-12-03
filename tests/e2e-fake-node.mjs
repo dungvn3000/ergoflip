@@ -333,6 +333,35 @@ node.mine();
 assert.equal((await reveal()).status, 200);
 console.log("ergoflip:split ok");
 
+// ---- php spark ergoflip:send: from the biggest free house box only, asks first (--yes skips it)
+{
+  const before = await unspent(house.address);
+  const biggest = before.filter((b) => !reservedIds.includes(b.boxId)).sort((a, b) => Number(b.value) - Number(a.value))[0];
+  let r = await spark("ergoflip:send", ergo.address, "0.2", "--dry-run");
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, new RegExp(`Send 0.2 ERG to ${ergo.address}, from box ${biggest.boxId.slice(0, 12)}`));
+  assert.match(r.out, /\(dry run, not sent\)/);
+  assert.equal((await unspent(house.address)).length, before.length, "dry run sends nothing");
+  for (const [args, msg] of [[[ergo.address], /an amount in ERG or --keep/], [[ergo.address, "1", "--keep", "5"], /not both/], [["9xyz", "1"], /not a mainnet address/],
+    [[house.address, "1"], /house address itself/], [[ergo.address, "100000"], /cannot pay/]]) {
+    r = await spark("ergoflip:send", ...args, "--yes");
+    assert.notEqual(r.code, 0, args.join(" "));
+    assert.match(r.out, msg, args.join(" "));
+  }
+  r = await spark("ergoflip:send", ergo.address, "0.2", "--yes");
+  assert.equal(r.code, 0, r.out);
+  const txId = /tx: ([0-9a-f]{64})/.exec(r.out)[1];
+  const tx = await nodeApi(`/transactions/unconfirmed/byTransactionId/${txId}`);
+  assert.deepEqual(tx.inputs.map((i) => i.boxId), [biggest.boxId], "one input: the biggest free box");
+  assert.ok(reservedIds.every((id) => !tx.inputs.some((i) => i.boxId === id)), "open offers' boxes untouched");
+  // --keep: everything but that much of the whole house wallet (dry run: the summary says what stays)
+  const keep = (await unspent(house.address)).reduce((s, b) => s + BigInt(b.value), 0n) - 300_000_000n; // all but 0.3 ERG, in nanoERG
+  r = await spark("ergoflip:send", ergo.address, "--keep", `${keep / 1_000_000_000n}.${String(keep % 1_000_000_000n).padStart(9, "0")}`, "--dry-run");
+  assert.match(r.out, /Send 0\.2989 ERG/, r.out);
+  node.mine();
+  console.log("ergoflip:send ok");
+}
+
 // ---- php spark ergoflip:settle: the player submits and closes the page; cron settles, the page later shows the result
 await spark("ergoflip:settle"); // house wins revealed earlier wait for the cron (reveal never withdraws): take them first
 node.mine();
