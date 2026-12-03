@@ -280,6 +280,8 @@ Alpine.data('game', () => ({
             headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': CSRF, 'X-Requested-With': 'XMLHttpRequest' },
             body: body && JSON.stringify(body),
         });
+        // 403 only comes from the CSRF filter: the session (and its token) expired, e.g. a tab left open for hours
+        if (r.status === 403) throw Object.assign(new Error('Your session expired: reload the page.'), { status: 403 });
         const data = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
         if (!r.ok || data.error) throw Object.assign(new Error(data.error || data.message || `HTTP ${r.status}`), { status: r.status });
         return data;
