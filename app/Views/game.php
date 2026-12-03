@@ -87,7 +87,7 @@
 
             <div x-show="step" role="status" class="w-full max-w-md border-4 border-dashed border-base-content bg-base-200 p-3 text-left text-xl">
                 <span class="blink"><?= icon('chevron-right', 'w-5 h-5 -mt-1') ?></span> <span x-text="step"></span>
-                <div x-show="joined?.txId && waiting"><a class="link" :href="tx(joined?.txId)" target="_blank" rel="noopener">View your transaction</a></div>
+                <div x-show="joined?.txId && waiting"><a class="link" x-effect="$el.href = tx(joined?.txId)" target="_blank" rel="noopener">View your transaction</a></div>
             </div>
 
             <template x-if="!s.round && !claim">
@@ -152,8 +152,8 @@
                         <td x-text="erg(h.bet)"></td>
                         <td><span class="font-pixel text-[0.6rem] px-2 py-1 border-2" :class="h.won ? 'border-success text-success' : 'border-error text-error'" x-text="h.won ? 'WIN' : 'LOSE'"></span></td>
                         <td class="space-x-2">
-                            <a x-show="h.gameTx || h.joinTx" class="link" :href="tx(h.gameTx || h.joinTx)" target="_blank" rel="noopener">game</a>
-                            <template x-for="id in h.payTxs"><a class="link" :href="tx(id)" target="_blank" rel="noopener">payout</a></template>
+                            <a x-show="h.gameTx || h.joinTx" class="link" x-effect="$el.href = tx(h.gameTx || h.joinTx)" target="_blank" rel="noopener">game</a>
+                            <template x-for="id in h.payTxs"><a class="link" x-effect="$el.href = tx(id)" target="_blank" rel="noopener">payout</a></template>
                             <button class="link" @click="verify = h; $refs.verify.showModal()">secret</button>
                         </td>
                     </tr>
@@ -170,7 +170,7 @@
             <pre class="bg-base-200 border-4 border-base-content p-3 overflow-x-auto font-mono text-sm leading-snug" x-text="s.contract?.script"></pre>
             <div class="break-all">
                 <div class="uppercase opacity-70">P2S address</div>
-                <a class="link font-mono text-sm" :href="addressUrl(s.contract?.address)" target="_blank" rel="noopener" x-text="s.contract?.address"></a>
+                <a class="link font-mono text-sm" x-effect="$el.href = addressUrl(s.contract?.address)" target="_blank" rel="noopener" x-text="s.contract?.address"></a>
             </div>
             <div class="break-all">
                 <div class="uppercase opacity-70">ergoTree</div>
