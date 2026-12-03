@@ -186,6 +186,36 @@
         </div>
     </dialog>
 
+    <!-- result of a game, popped once it is known: congratulations (and the claim) or a word of comfort -->
+    <dialog x-ref="result" class="modal" aria-labelledby="result-title">
+        <div class="modal-box pixel-box text-center space-y-3">
+            <template x-if="last?.won">
+                <div class="space-y-3">
+                    <span class="text-warning"><?= icon('trophy', 'w-16 h-16') ?></span>
+                    <h3 id="result-title" class="font-pixel text-success text-lg">CONGRATULATIONS!</h3>
+                    <p>The coin landed <b x-text="last.coin"></b>, just as you picked.</p>
+                    <p class="text-2xl font-bold" x-text="`+${erg(last.bet - 2 * fee)} ERG`"></p>
+                    <p class="opacity-70" x-show="claim">Claim your prize now, or any time later: it stays yours.</p>
+                </div>
+            </template>
+            <template x-if="last && !last.won">
+                <div class="space-y-3">
+                    <span class="text-success"><?= icon('clover', 'w-16 h-16') ?></span>
+                    <h3 id="result-title" class="font-pixel text-error text-lg">SO CLOSE!</h3>
+                    <p>The coin landed <b x-text="last.coin"></b><span x-show="last.choice">, you picked <b x-text="last.choice"></b></span>.</p>
+                    <p>Every flip is a fresh 50/50. Better luck on the next one!</p>
+                </div>
+            </template>
+            <div class="modal-action justify-center">
+                <form method="dialog" class="flex gap-2">
+                    <button class="pixel-btn btn btn-success" x-show="last?.won && claim" @click="claimPrize()">CLAIM PRIZE</button>
+                    <button class="pixel-btn btn" x-text="last?.won && claim ? 'LATER' : (last?.won ? 'NICE!' : 'PLAY AGAIN')"></button>
+                </form>
+            </div>
+        </div>
+        <form method="dialog" class="modal-backdrop"><button aria-label="Close">close</button></form>
+    </dialog>
+
     <dialog x-ref="verify" class="modal">
         <div class="modal-box pixel-box space-y-2 break-all">
             <h3 class="font-pixel text-sm">VERIFY</h3>
@@ -383,6 +413,7 @@ Alpine.data('game', () => ({
             this.claim = { boxes: res.claims, side: res.coin, secret: res.secret, gameTx: res.gameTx };
             store.set('claim', this.claim); // the player presses CLAIM PRIZE when ready: no Nautilus window pops up by itself
         }
+        this.$nextTick(() => this.$refs.result.showModal()); // congratulations or comfort, once per result
     },
 
     async claimPrize() {
