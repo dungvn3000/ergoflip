@@ -10,14 +10,14 @@ use InvalidArgumentException;
 use RuntimeException;
 
 /**
- * Sends ERG out of the house wallet, from one box only: the biggest one no open offer uses (the reserve that
- * ergoflip:split leaves). The small boxes players' offers pick stay untouched. Shows what it will do and asks first.
+ * Sends ERG out of the house wallet, from the boxes no open offer uses, biggest first (the reserve that ergoflip:split
+ * leaves, then free small boxes when it is not enough). Boxes of open offers stay untouched. Shows what it will do and asks first.
  */
 class SendHouse extends BaseCommand
 {
     protected $group       = 'ErgoFlip';
     protected $name        = 'ergoflip:send';
-    protected $description = 'Send ERG from the house reserve box to an address (asks first).';
+    protected $description = 'Send ERG from the free house boxes to an address (asks first).';
     protected $usage       = 'ergoflip:send <address> [<ERG>] [--keep <ERG>] [--dry-run] [--yes]';
     protected $arguments   = [
         'address' => 'Where to send.',
@@ -55,25 +55,34 @@ class SendHouse extends BaseCommand
         $reserved = House::openOfferBoxIds();
         $free = array_values(array_filter($boxes, fn ($b) => ! isset($reserved[$b['boxId']])));
         usort($free, fn ($a, $b) => (int) $b['value'] <=> (int) $a['value']);
-        $reserve = $free[0] ?? throw new RuntimeException('no house box free of open offers');
+        if (! $free) throw new RuntimeException('no house box free of open offers');
 
         $amount = $keep !== null ? $total - (int) Wallet::toNano((string) $keep) - House::FEE : (int) Wallet::toNano((string) $params[1]);
         if ($amount < House::MIN_BOX) throw new RuntimeException('nothing to send: the house has ' . Wallet::fromNano($total) . ' ERG');
-        // one box pays it all: what is left in it must be nothing or a valid box
-        $change = (int) $reserve['value'] - $amount - House::FEE;
+        // free boxes, biggest first, until they pay it all: what is left over must be nothing or a valid box
+        $picked = [];
+        $sum = 0;
+        foreach ($free as $b) {
+            $picked[] = $b;
+            $sum += (int) $b['value'];
+            $change = $sum - $amount - House::FEE;
+            if ($change === 0 || $change >= House::MIN_BOX) break;
+        }
+        $change = $sum - $amount - House::FEE;
         if ($change < 0 || ($change > 0 && $change < House::MIN_BOX)) {
-            throw new RuntimeException(sprintf('the biggest free house box holds %s ERG: it cannot pay %s ERG + fee (send less)',
-                Wallet::fromNano($reserve['value']), Wallet::fromNano($amount)));
+            throw new RuntimeException(sprintf('the free house boxes hold %s ERG (%s ERG more in open offers): they cannot pay %s ERG + fee (send less)',
+                Wallet::fromNano($sum), Wallet::fromNano($total - $sum), Wallet::fromNano($amount)));
         }
 
         $dryRun = (bool) CLI::getOption('dry-run');
-        CLI::write(sprintf('Send %s ERG to %s, from box %s (%s ERG). The house keeps %s ERG.',
-            Wallet::fromNano($amount), $to, substr($reserve['boxId'], 0, 12), Wallet::fromNano($reserve['value']), Wallet::fromNano($total - $amount - House::FEE)));
+        CLI::write(sprintf('Send %s ERG to %s, from %s (%s ERG). The house keeps %s ERG.',
+            Wallet::fromNano($amount), $to, count($picked) === 1 ? 'box ' . substr($picked[0]['boxId'], 0, 12) : count($picked) . ' boxes',
+            Wallet::fromNano($sum), Wallet::fromNano($total - $amount - House::FEE)));
         if (! $dryRun && ! CLI::getOption('yes') && CLI::prompt('Send it?', ['n', 'y']) !== 'y') {
             CLI::write('Not sent.');
             return;
         }
-        $r = $house->send($to, (string) $amount, inputs: [$reserve['boxId']], dryRun: $dryRun);
+        $r = $house->send($to, (string) $amount, inputs: array_column($picked, 'boxId'), dryRun: $dryRun);
         CLI::write('tx: ' . $r['txId'] . ($dryRun ? ' (dry run, not sent)' : ''));
     }
 }

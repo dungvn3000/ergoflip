@@ -333,7 +333,7 @@ node.mine();
 assert.equal((await reveal()).status, 200);
 console.log("ergoflip:split ok");
 
-// ---- php spark ergoflip:send: from the biggest free house box only, asks first (--yes skips it)
+// ---- php spark ergoflip:send: from the free house boxes, biggest first, asks first (--yes skips it)
 {
   const before = await unspent(house.address);
   const biggest = before.filter((b) => !reservedIds.includes(b.boxId)).sort((a, b) => Number(b.value) - Number(a.value))[0];
@@ -342,6 +342,13 @@ console.log("ergoflip:split ok");
   assert.match(r.out, new RegExp(`Send 0.2 ERG to ${ergo.address}, from box ${biggest.boxId.slice(0, 12)}`));
   assert.match(r.out, /\(dry run, not sent\)/);
   assert.equal((await unspent(house.address)).length, before.length, "dry run sends nothing");
+  // more than the biggest free box: the next free boxes join in, never an open offer's
+  const free = before.filter((b) => !reservedIds.includes(b.boxId)).map((b) => BigInt(b.value)).sort((a, b) => (b > a ? 1 : -1));
+  assert.ok(free.length > 1, "the test needs two free house boxes");
+  const more = free[0] + free[1] / 2n; // nanoERG: needs the second box, leaves a valid change
+  r = await spark("ergoflip:send", ergo.address, `${more / 1_000_000_000n}.${String(more % 1_000_000_000n).padStart(9, "0")}`, "--dry-run");
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /from 2 boxes/, r.out);
   for (const [args, msg] of [[[ergo.address], /an amount in ERG or --keep/], [[ergo.address, "1", "--keep", "5"], /not both/], [["9xyz", "1"], /not a mainnet address/],
     [[house.address, "1"], /house address itself/], [[ergo.address, "100000"], /cannot pay/]]) {
     r = await spark("ergoflip:send", ...args, "--yes");
