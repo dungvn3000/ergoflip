@@ -69,9 +69,14 @@ class SendHouse extends BaseCommand
             if ($change === 0 || $change >= House::MIN_BOX) break;
         }
         $change = $sum - $amount - House::FEE;
-        if ($change < 0 || ($change > 0 && $change < House::MIN_BOX)) {
-            throw new RuntimeException(sprintf('the free house boxes hold %s ERG (%s ERG more in open offers): they cannot pay %s ERG + fee (send less)',
+        // every free box is in $sum here: the rest of $total is boxes of offers opened in the last hour
+        if ($change < 0) {
+            throw new RuntimeException(sprintf('the free house boxes hold %s ERG (%s ERG more in offers opened in the last hour): they cannot pay %s ERG + fee (send less)',
                 Wallet::fromNano($sum), Wallet::fromNano($total - $sum), Wallet::fromNano($amount)));
+        }
+        if ($change > 0 && $change < House::MIN_BOX) {
+            throw new RuntimeException(sprintf('sending %s ERG would leave %s ERG of change, under the smallest box (%s ERG): send a little less, or %s ERG to leave none',
+                Wallet::fromNano($amount), Wallet::fromNano($change), Wallet::fromNano(House::MIN_BOX), Wallet::fromNano($amount + $change)));
         }
 
         $dryRun = (bool) CLI::getOption('dry-run');
